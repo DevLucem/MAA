@@ -6,6 +6,7 @@ import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { Icon } from "../../assets/icons";
 import { getNotionBlockColorClass } from "../../lib/database-types";
 import { useDocs } from "../../lib/docs-store";
+import { useSidePeek } from "../../lib/side-peek-store";
 import {
   type BlockType,
   type DocBlock,
@@ -20,6 +21,7 @@ import {
   parseTodoEmbedLink,
 } from "../../lib/todos-utils";
 import { InlineDatabaseBlock } from "../InlineDatabaseBlock";
+import { PageItemMenu } from "../PageItemMenu";
 import { InlineTodoEmbedBlock } from "../todos/InlineTodoEmbedBlock";
 import { isImeConfirming } from "./block-tree";
 import {
@@ -160,7 +162,8 @@ export function EditableBlock({
   canDelete,
   nestedInColumn = false,
 }: EditableBlockProps) {
-  const { getDoc } = useDocs();
+  const { getDoc, trashedDocs } = useDocs();
+  const { peek } = useSidePeek();
   const editableRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<HTMLButtonElement>(null);
   const [bookmarkUrlDraft, setBookmarkUrlDraft] = useState(block.url ?? "");
@@ -472,34 +475,69 @@ export function EditableBlock({
 
   if (block.type === "page-link") {
     const linked = block.linkedDocId ? getDoc(block.linkedDocId) : undefined;
+    // Sub-pages moved to Trash disappear from the parent page until restored.
+    if (
+      block.linkedDocId &&
+      !linked &&
+      trashedDocs.some((d) => d.id === block.linkedDocId)
+    ) {
+      return null;
+    }
     const label =
       linked?.title.trim() || htmlToPlainText(block.content) || "Sub-page";
+    const pageLinkColorClass = getNotionBlockColorClass(block.color);
+    const pageLinkIndentRem = block.indent ? block.indent * 1.5 : 0;
+    const isPeekActive = Boolean(
+      block.linkedDocId && peek?.docId === block.linkedDocId
+    );
     return (
       <div
         onDragOver={(e) => onDragOverBlock(block.id, e)}
         onDrop={(e) => onDropOnBlock(block.id, e)}
-        className={`group relative flex items-center gap-1.5 py-0.5 ${
+        style={
+          pageLinkIndentRem > 0
+            ? { marginInlineStart: `${pageLinkIndentRem}rem` }
+            : undefined
+        }
+        className={`group group/peekitem relative flex items-center gap-1.5 py-0.5 ${
           isDropTarget ? "border-t-2 border-primary" : ""
         }`}
       >
         {handleButton}
         {block.linkedDocId ? (
-          <Link
-            href={`/docs/${block.linkedDocId}`}
-            className="inline-flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-foreground underline decoration-border underline-offset-4 transition-colors hover:bg-secondary hover:decoration-primary focus-visible:outline-2 focus-visible:outline-primary"
+          <div
+            className={`flex min-w-0 flex-1 items-center gap-1 rounded-md transition-colors ${pageLinkColorClass} ${
+              isPeekActive
+                ? "bg-secondary ring-1 ring-border"
+                : "hover:bg-secondary/60"
+            }`}
           >
-            {linked?.icon ? (
-              <span
-                aria-hidden="true"
-                className="shrink-0 text-base leading-none"
-              >
-                {linked.icon}
-              </span>
-            ) : (
-              <Icon name="document" className="size-4 shrink-0 text-muted" />
+            <Link
+              href={`/docs/${block.linkedDocId}`}
+              onDragStart={(e) => onDragStartBlock(block.id, e)}
+              onDragEnd={onDragEndBlock}
+              className="inline-flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-foreground underline decoration-border underline-offset-4 transition-colors hover:decoration-primary focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              {linked?.icon ? (
+                <span
+                  aria-hidden="true"
+                  className="shrink-0 text-base leading-none"
+                >
+                  {linked.icon}
+                </span>
+              ) : (
+                <Icon name="document" className="size-4 shrink-0 text-muted" />
+              )}
+              <span className="truncate">{label}</span>
+            </Link>
+            {linked && (
+              <PageItemMenu
+                docId={linked.id}
+                title={label}
+                className="me-1"
+              />
             )}
-            <span className="truncate">{label}</span>
-          </Link>
+          </div>
         ) : (
           <span className="px-2 py-1 text-sm text-muted">{label}</span>
         )}

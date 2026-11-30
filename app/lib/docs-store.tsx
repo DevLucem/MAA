@@ -16,9 +16,14 @@ import {
   type PropertyValue,
 } from "./database-types";
 import {
+  appendPageLinkToBlocks,
   applyMoveDoc,
   collectDeletedTree,
+  collectPageLinkDocIds,
   duplicateBlocksWithFreshIds,
+  insertPageLinkRelativeInBlocks,
+  reconcileSubpagesWithBlocks,
+  removePageLinkBlocksForIds,
   toggleTodoInBlockList,
 } from "./docs-storage";
 import {
@@ -70,13 +75,16 @@ interface DocsContextValue {
   getDoc: (id: string) => Doc | undefined;
   getDatabase: (id: string) => InlineDatabase | undefined;
   getDatabaseRows: (databaseId: string) => Doc[];
-  createDoc: (parentId?: string) => Doc;
+  createDoc: (
+    parentId?: string,
+    options?: { replaceBlockId?: string }
+  ) => Doc;
   updateDoc: (id: string, patch: DocPatch) => void;
   toggleTodo: (docId: string, blockId: string) => void;
   toggleFavorite: (id: string) => void;
   duplicateDoc: (id: string) => Doc | null;
   moveDoc: (docId: string, target: MoveDocTarget) => boolean;
-  deleteDoc: (id: string) => void;
+  deleteDoc: (id: string) => { trashedDocIds: string[]; trashedDbIds: string[] };
   restoreDocs: (ids: string[]) => {
     restoredDocsCount: number;
     restoredDbsCount: number;
@@ -148,21 +156,31 @@ export function DocsProvider({ children }: { children: React.ReactNode }) {
     const activeDbs = loadedDbs.filter((db) => !db.trashedAt);
     const trashedLoadedDbs = loadedDbs.filter((db) => Boolean(db.trashedAt));
 
-    if (activeDbs.length > 0) {
-      const referencedDbIds = collectAllDatabaseIdsInDocs(activeDocs);
-      const orphanDbIds = activeDbs
+    let currentActiveDocs = activeDocs;
+    let currentActiveDbs = activeDbs;
+
+    if (currentActiveDbs.length > 0) {
+      const referencedDbIds = collectAllDatabaseIdsInDocs(currentActiveDocs);
+      const orphanDbIds = currentActiveDbs
         .filter((db) => !referencedDbIds.has(db.id))
         .map((db) => db.id);
       if (orphanDbIds.length > 0) {
         const pruned = pruneUnreferencedDatabases(
-          activeDocs,
-          activeDbs,
+          currentActiveDocs,
+          currentActiveDbs,
           orphanDbIds
         );
-        loadedDocs = [...pruned.docs, ...trashedLoadedDocs];
-        loadedDbs = [...pruned.databases, ...trashedLoadedDbs];
+        currentActiveDocs = pruned.docs;
+        currentActiveDbs = pruned.databases;
       }
     }
+
+    const reconciled = reconcileSubpagesWithBlocks(
+      currentActiveDocs,
+      currentActiveDbs
+    );
+    loadedDocs = [...reconciled.docs, ...trashedLoadedDocs];
+    loadedDbs = [...currentActiveDbs, ...trashedLoadedDbs];
 
     setAllDocs(loadedDocs);
     setAllDatabases(loadedDbs);
@@ -208,63 +226,257 @@ export function DocsProvider({ children }: { children: React.ReactNode }) {
     [docs]
   );
 
-  const createDoc = useCallback((parentId?: string): Doc => {
-    const now = new Date().toISOString();
-    const newDoc: Doc = {
-      id: createId(),
-      title: "",
-      blocks: [{ id: createId(), type: "paragraph", content: "" }],
-      createdAt: now,
-      updatedAt: now,
-      ...(parentId ? { parentId } : {}),
-    };
-    setAllDocs((prev) => [newDoc, ...prev]);
-    return newDoc;
-  }, []);
+  const createDoc = useCallback(
+    (parentId?: string, options?: { replaceBlockId?: string }): Doc => {
+      const now = new Date().toISOString();
+      const newDoc: Doc = {
+        id: createId(),
+        title: "",
+        blocks: [{ id: createId(), type: "paragraph", content: "" }],
+        createdAt: now,
+        updatedAt: now,
+        ...(parentId ? { parentId } : {}),
+      };
+      setAllDocs((prev) => {
+        const activePrev = prev.filter((doc) => !doc.trashedAt);
+        const trashedPrev = prev.filter((doc) => Boolean(doc.trashedAt));
+
+        let nextActive = activePrev;
+        if (parentId) {
+          nextActive = activePrev.map((doc) => {
+            if (doc.id !== parentId) return doc;
+            if (
+              options?.replaceBlockId &&
+              findBlockInTree(doc.blocks, options.replaceBlockId)
+            ) {
+              return {
+                ...doc,
+                updatedAt: now,
+                blocks: mapDocBlockTree(doc.blocks, (b) =>
+                  b.id === options.replaceBlockId
+                    ? {
+                        id: b.id,
+                        type: "page-link",
+                        linkedDocId: newDoc.id,
+                        content: "Untitled",
+                        ...(b.syncGroupId ? { syncGroupId: b.syncGroupId } : {}),
+                      }
+                    : b
+                ),
+              };
+            }
+            return {
+              ...doc,
+              updatedAt: now,
+              blocks: appendPageLinkToBlocks(
+                doc.blocks,
+                newDoc.id,
+                newDoc.title
+              ),
+            };
+          });
+          nextActive = propagateSyncedBlocks(
+            activePrev,
+            nextActive,
+            parentId,
+            now
+          );
+        }
+
+        const withNew = [...nextActive, newDoc];
+        const reconciled = reconcileSubpagesWithBlocks(withNew, databases);
+        return [...reconciled.docs, ...trashedPrev];
+      });
+      return newDoc;
+    },
+    [databases]
+  );
 
   const updateDoc = useCallback(
     (id: string, patch: DocPatch) => {
       const now = new Date().toISOString();
-      if (patch.blocks) {
-        const prevDoc = docs.find((doc) => doc.id === id);
-        if (prevDoc) {
-          const prevDbIds = collectDatabaseIdsFromBlocks(prevDoc.blocks);
-          const nextDbIds = collectDatabaseIdsFromBlocks(patch.blocks);
-          const removedDbIds = Array.from(prevDbIds).filter(
-            (dbId) => !nextDbIds.has(dbId)
-          );
+      const prevDoc = docs.find((doc) => doc.id === id);
 
-          if (removedDbIds.length > 0) {
-            const rawNextActive = docs.map((doc) =>
-              doc.id === id ? { ...doc, ...patch, updatedAt: now } : doc
+      if (patch.blocks && prevDoc) {
+        const prevDbIds = collectDatabaseIdsFromBlocks(prevDoc.blocks);
+        const nextDbIds = collectDatabaseIdsFromBlocks(patch.blocks);
+        const removedDbIds = Array.from(prevDbIds).filter(
+          (dbId) => !nextDbIds.has(dbId)
+        );
+
+        const prevPageLinkIds = new Set(collectPageLinkDocIds(prevDoc.blocks));
+        const nextPageLinkIds = new Set(collectPageLinkDocIds(patch.blocks));
+        const removedPageLinkIds = Array.from(prevPageLinkIds).filter(
+          (linkedId) => !nextPageLinkIds.has(linkedId)
+        );
+
+        const rawNextActive = docs.map((doc) =>
+          doc.id === id ? { ...doc, ...patch, updatedAt: now } : doc
+        );
+        let workingActiveDocs = propagateSyncedBlocks(
+          docs,
+          rawNextActive,
+          id,
+          now
+        );
+        let workingActiveDbs = databases;
+        let nextTrashedDocs = trashedDocs;
+        let nextTrashedDbs = trashedDatabases;
+        let dbsChanged = false;
+
+        if (removedPageLinkIds.length > 0) {
+          const deletedDocIds = new Set<string>();
+          const deletedDbIds = new Set<string>();
+
+          for (const removedDocId of removedPageLinkIds) {
+            if (!workingActiveDocs.some((d) => d.id === removedDocId)) continue;
+            const tree = collectDeletedTree(
+              workingActiveDocs,
+              workingActiveDbs,
+              removedDocId
             );
-            const propagatedActive = propagateSyncedBlocks(
-              docs,
-              rawNextActive,
-              id,
-              now
-            );
-            const pruned = pruneUnreferencedDatabases(
-              propagatedActive,
-              databases,
-              removedDbIds,
-              id
-            );
-            const nextAllDocs = [...pruned.docs, ...trashedDocs];
-            setAllDocs(nextAllDocs);
-            if (pruned.changed) {
-              const nextAllDbs = [...pruned.databases, ...trashedDatabases];
-              setAllDatabases(nextAllDbs);
+            for (const docId of tree.deletedDocIds) deletedDocIds.add(docId);
+            for (const dbId of tree.deletedDbIds) deletedDbIds.add(dbId);
+          }
+
+          if (deletedDocIds.size > 0) {
+            const survivedDbRehome = new Map<string, string>();
+            const trashedDbIds = new Set<string>();
+            for (const dbId of deletedDbIds) {
+              const survivingDocId = isDatabaseReferencedOutside(
+                workingActiveDocs,
+                dbId,
+                deletedDocIds
+              );
+              if (survivingDocId) {
+                survivedDbRehome.set(dbId, survivingDocId);
+              } else {
+                trashedDbIds.add(dbId);
+              }
             }
-            return;
+
+            const finalTrashedDocIds = new Set<string>();
+            for (const doc of workingActiveDocs) {
+              if (!deletedDocIds.has(doc.id)) continue;
+              if (doc.databaseId && survivedDbRehome.has(doc.databaseId)) {
+                continue;
+              }
+              finalTrashedDocIds.add(doc.id);
+            }
+
+            if (finalTrashedDocIds.size > 0) {
+              const newlyTrashedDocs: Doc[] = [];
+              const survivingDocs: Doc[] = [];
+
+              for (const doc of workingActiveDocs) {
+                if (finalTrashedDocIds.has(doc.id)) {
+                  newlyTrashedDocs.push({
+                    ...doc,
+                    trashedAt: now,
+                    updatedAt: now,
+                  });
+                  continue;
+                }
+                let updatedDoc = doc;
+                if (
+                  doc.databaseId &&
+                  survivedDbRehome.has(doc.databaseId)
+                ) {
+                  updatedDoc = {
+                    ...updatedDoc,
+                    parentId: survivedDbRehome.get(doc.databaseId),
+                  };
+                }
+                const cleaned = removePageLinkBlocksForIds(
+                  updatedDoc.blocks,
+                  finalTrashedDocIds
+                );
+                if (cleaned.changed) {
+                  updatedDoc = {
+                    ...updatedDoc,
+                    blocks: cleaned.blocks,
+                    updatedAt: now,
+                  };
+                }
+                survivingDocs.push(updatedDoc);
+              }
+
+              workingActiveDocs = survivingDocs;
+              nextTrashedDocs = [...newlyTrashedDocs, ...nextTrashedDocs];
+            }
+
+            if (trashedDbIds.size > 0 || survivedDbRehome.size > 0) {
+              dbsChanged = true;
+              const newlyTrashedDbs: InlineDatabase[] = [];
+              const survivingDbs: InlineDatabase[] = [];
+              for (const db of workingActiveDbs) {
+                if (trashedDbIds.has(db.id)) {
+                  newlyTrashedDbs.push({ ...db, trashedAt: now });
+                  continue;
+                }
+                if (survivedDbRehome.has(db.id)) {
+                  survivingDbs.push({
+                    ...db,
+                    parentDocId: survivedDbRehome.get(db.id)!,
+                  });
+                  continue;
+                }
+                survivingDbs.push(db);
+              }
+              workingActiveDbs = survivingDbs;
+              nextTrashedDbs = [...newlyTrashedDbs, ...nextTrashedDbs];
+            }
           }
         }
+
+        if (removedDbIds.length > 0) {
+          const pruned = pruneUnreferencedDatabases(
+            workingActiveDocs,
+            workingActiveDbs,
+            removedDbIds,
+            id
+          );
+          workingActiveDocs = pruned.docs;
+          workingActiveDbs = pruned.databases;
+          if (pruned.changed) {
+            dbsChanged = true;
+          }
+        }
+
+        const reconciled = reconcileSubpagesWithBlocks(
+          workingActiveDocs,
+          workingActiveDbs
+        );
+        setAllDocs([...reconciled.docs, ...nextTrashedDocs]);
+        if (dbsChanged) {
+          setAllDatabases([...workingActiveDbs, ...nextTrashedDbs]);
+        }
+        return;
       }
 
       setAllDocs((prev) => {
-        const rawNext = prev.map((doc) =>
-          doc.id === id ? { ...doc, ...patch, updatedAt: now } : doc
-        );
+        const nextTitleLabel =
+          patch.title !== undefined ? patch.title.trim() || "Untitled" : null;
+        const rawNext = prev.map((doc) => {
+          if (doc.id === id) {
+            return { ...doc, ...patch, updatedAt: now };
+          }
+          if (
+            nextTitleLabel !== null &&
+            !doc.trashedAt &&
+            collectPageLinkDocIds(doc.blocks).includes(id)
+          ) {
+            return {
+              ...doc,
+              blocks: mapDocBlockTree(doc.blocks, (b) =>
+                b.type === "page-link" && b.linkedDocId === id
+                  ? { ...b, content: nextTitleLabel }
+                  : b
+              ),
+            };
+          }
+          return doc;
+        });
         return propagateSyncedBlocks(prev, rawNext, id, now);
       });
     },
@@ -317,29 +529,51 @@ export function DocsProvider({ children }: { children: React.ReactNode }) {
       };
 
       setAllDocs((prev) => {
-        const idx = prev.findIndex((doc) => doc.id === id);
-        const next = [...prev];
+        const activePrev = prev.filter((doc) => !doc.trashedAt);
+        const trashedPrev = prev.filter((doc) => Boolean(doc.trashedAt));
+        const idx = activePrev.findIndex((doc) => doc.id === id);
+        let nextActive = [...activePrev];
         if (idx === -1) {
-          next.unshift(copy);
+          nextActive.push(copy);
         } else {
-          next.splice(idx + 1, 0, copy);
+          nextActive.splice(idx + 1, 0, copy);
         }
-        return next;
+
+        if (source.parentId && !source.databaseId) {
+          nextActive = nextActive.map((doc) =>
+            doc.id === source.parentId
+              ? {
+                  ...doc,
+                  updatedAt: now,
+                  blocks: insertPageLinkRelativeInBlocks(
+                    doc.blocks,
+                    copy.id,
+                    copy.title,
+                    source.id,
+                    "after"
+                  ),
+                }
+              : doc
+          );
+        }
+
+        const reconciled = reconcileSubpagesWithBlocks(nextActive, databases);
+        return [...reconciled.docs, ...trashedPrev];
       });
 
       return copy;
     },
-    [docs]
+    [databases, docs]
   );
 
   const moveDoc = useCallback(
     (docId: string, target: MoveDocTarget): boolean => {
-      const preview = applyMoveDoc(docs, docId, target);
+      const preview = applyMoveDoc(docs, docId, target, databases);
       if (!preview.changed) return false;
 
       setAllDocs((prev) => {
         const activePrev = prev.filter((doc) => !doc.trashedAt);
-        const res = applyMoveDoc(activePrev, docId, target);
+        const res = applyMoveDoc(activePrev, docId, target, databases);
         if (!res.changed) return prev;
         return [
           ...res.next,
@@ -348,7 +582,7 @@ export function DocsProvider({ children }: { children: React.ReactNode }) {
       });
       return true;
     },
-    [docs]
+    [databases, docs]
   );
 
   /** Moves a document (plus its nested subpages and unshared inline databases) to Trash. */
@@ -388,14 +622,23 @@ export function DocsProvider({ children }: { children: React.ReactNode }) {
           if (finalTrashedDocIds.has(doc.id)) {
             return { ...doc, trashedAt: now, updatedAt: now };
           }
-          if (
-            !doc.trashedAt &&
-            doc.databaseId &&
-            survivedDbRehome.has(doc.databaseId)
-          ) {
-            return { ...doc, parentId: survivedDbRehome.get(doc.databaseId) };
+          if (doc.trashedAt) return doc;
+
+          let nextDoc = doc;
+          if (doc.databaseId && survivedDbRehome.has(doc.databaseId)) {
+            nextDoc = {
+              ...nextDoc,
+              parentId: survivedDbRehome.get(doc.databaseId),
+            };
           }
-          return doc;
+          const cleaned = removePageLinkBlocksForIds(
+            nextDoc.blocks,
+            finalTrashedDocIds
+          );
+          if (cleaned.changed) {
+            nextDoc = { ...nextDoc, blocks: cleaned.blocks, updatedAt: now };
+          }
+          return nextDoc;
         })
       );
 
@@ -412,6 +655,11 @@ export function DocsProvider({ children }: { children: React.ReactNode }) {
           })
         );
       }
+
+      return {
+        trashedDocIds: [...finalTrashedDocIds],
+        trashedDbIds: [...trashedDbIds],
+      };
     },
     [databases, docs]
   );
@@ -448,8 +696,17 @@ export function DocsProvider({ children }: { children: React.ReactNode }) {
       ]);
       const now = new Date().toISOString();
 
-      setAllDocs((prev) =>
-        prev.map((doc) => {
+      const nextActiveDbs = allDatabases
+        .filter((db) => !db.trashedAt || toRestoreDbIds.has(db.id))
+        .map((db) => {
+          if (!toRestoreDbIds.has(db.id)) return db;
+          const restored = { ...db };
+          delete restored.trashedAt;
+          return restored;
+        });
+
+      setAllDocs((prev) => {
+        const mapped = prev.map((doc) => {
           if (!toRestoreDocIds.has(doc.id)) return doc;
           const restored: Doc = { ...doc, updatedAt: now };
           delete restored.trashedAt;
@@ -463,8 +720,16 @@ export function DocsProvider({ children }: { children: React.ReactNode }) {
             delete restored.databaseId;
           }
           return restored;
-        })
-      );
+        });
+
+        const activeMapped = mapped.filter((doc) => !doc.trashedAt);
+        const trashedMapped = mapped.filter((doc) => Boolean(doc.trashedAt));
+        const reconciled = reconcileSubpagesWithBlocks(
+          activeMapped,
+          nextActiveDbs
+        );
+        return [...reconciled.docs, ...trashedMapped];
+      });
 
       if (toRestoreDbIds.size > 0) {
         setAllDatabases((prev) =>

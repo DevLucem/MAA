@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../../assets/icons";
+import { PageItemMenu } from "../PageItemMenu";
 import {
   addMonthsPlainDate,
   type DatabaseView,
@@ -301,11 +302,11 @@ export function DatabaseTimelineView({
                 items.map((item) => (
                   <div
                     key={item.doc.id}
-                    className="flex h-9 items-center border-b border-border/70 px-2.5 last:border-b-0"
+                    className="group/peekitem flex h-9 items-center gap-1 border-b border-border/70 px-2.5 last:border-b-0"
                   >
                     <Link
                       href={`/docs/${item.doc.id}`}
-                      className="flex min-w-0 items-center gap-1.5 truncate text-xs font-medium text-foreground hover:text-primary"
+                      className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-xs font-medium text-foreground hover:text-primary"
                     >
                       {item.doc.icon ? (
                         <span aria-hidden="true" className="shrink-0">
@@ -321,6 +322,11 @@ export function DatabaseTimelineView({
                         {item.doc.title.trim() || "Untitled"}
                       </span>
                     </Link>
+                    <PageItemMenu
+                      docId={item.doc.id}
+                      title={item.doc.title.trim() || "Untitled"}
+                      className="-me-1"
+                    />
                   </div>
                 ))
               )}

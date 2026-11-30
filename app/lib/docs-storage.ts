@@ -307,14 +307,355 @@ export function collectDeletedTree(
   return { deletedDocIds, deletedDbIds };
 }
 
+export type BlockChildRef =
+  | { kind: "doc"; id: string }
+  | { kind: "db"; id: string };
+
+/** Collects ordered unique `linkedDocId`s from `page-link` blocks across a block tree (including columns). */
+export function collectPageLinkDocIds(
+  blocks: DocBlock[],
+  out: string[] = []
+): string[] {
+  for (const block of blocks) {
+    if (
+      block.type === "page-link" &&
+      block.linkedDocId &&
+      !out.includes(block.linkedDocId)
+    ) {
+      out.push(block.linkedDocId);
+    }
+    if (block.type === "columns" && Array.isArray(block.columns)) {
+      for (const col of block.columns) {
+        collectPageLinkDocIds(col, out);
+      }
+    }
+  }
+  return out;
+}
+
+/** Collects ordered unique child page (`page-link`) and inline database (`database`) references from a block tree. */
+export function collectBlockTreeChildRefs(
+  blocks: DocBlock[],
+  out: BlockChildRef[] = []
+): BlockChildRef[] {
+  for (const block of blocks) {
+    if (
+      block.type === "page-link" &&
+      block.linkedDocId &&
+      !out.some((item) => item.kind === "doc" && item.id === block.linkedDocId)
+    ) {
+      out.push({ kind: "doc", id: block.linkedDocId });
+    } else if (
+      block.type === "database" &&
+      block.databaseId &&
+      !out.some((item) => item.kind === "db" && item.id === block.databaseId)
+    ) {
+      out.push({ kind: "db", id: block.databaseId });
+    }
+    if (block.type === "columns" && Array.isArray(block.columns)) {
+      for (const col of block.columns) {
+        collectBlockTreeChildRefs(col, out);
+      }
+    }
+  }
+  return out;
+}
+
+function isEmptyUnsyncedParagraph(block: DocBlock): boolean {
+  if (block.type !== "paragraph" || block.syncGroupId) return false;
+  return block.content.replace(/<[^>]*>/g, "").trim().length === 0;
+}
+
+function removePageLinksInList(
+  blocks: DocBlock[],
+  targetDocIds: ReadonlySet<string>,
+  removedOut: DocBlock[],
+  ensureNonEmpty: boolean
+): { blocks: DocBlock[]; changed: boolean } {
+  let listChanged = false;
+  const next: DocBlock[] = [];
+
+  for (const block of blocks) {
+    if (
+      block.type === "page-link" &&
+      block.linkedDocId &&
+      targetDocIds.has(block.linkedDocId)
+    ) {
+      removedOut.push(block);
+      listChanged = true;
+      continue;
+    }
+
+    if (block.type === "columns" && Array.isArray(block.columns)) {
+      let colsChanged = false;
+      const nextCols = block.columns.map((col) => {
+        const res = removePageLinksInList(col, targetDocIds, removedOut, true);
+        if (res.changed) colsChanged = true;
+        return res.blocks;
+      });
+      if (colsChanged) {
+        listChanged = true;
+        next.push({ ...block, columns: nextCols });
+        continue;
+      }
+    }
+
+    next.push(block);
+  }
+
+  if (!listChanged) {
+    return { blocks, changed: false };
+  }
+
+  if (ensureNonEmpty && next.length === 0) {
+    return {
+      blocks: [{ id: createId(), type: "paragraph", content: "" }],
+      changed: true,
+    };
+  }
+
+  return { blocks: next, changed: true };
+}
+
+/** Removes any `page-link` blocks targeting `targetDocIds` from a block tree, keeping lists non-empty. */
+export function removePageLinkBlocksForIds(
+  blocks: DocBlock[],
+  targetDocIds: ReadonlySet<string>
+): { blocks: DocBlock[]; changed: boolean; removedBlocks: DocBlock[] } {
+  const removedBlocks: DocBlock[] = [];
+  if (targetDocIds.size === 0) {
+    return { blocks, changed: false, removedBlocks };
+  }
+  const res = removePageLinksInList(blocks, targetDocIds, removedBlocks, true);
+  return {
+    blocks: res.blocks,
+    changed: res.changed,
+    removedBlocks,
+  };
+}
+
+/** Appends a `page-link` block for `childDocId` as the last element of `blocks`, trimming trailing blank paragraphs. */
+export function appendPageLinkToBlocks(
+  blocks: DocBlock[],
+  childDocId: string,
+  childTitle: string,
+  existingBlock?: DocBlock
+): DocBlock[] {
+  const { blocks: withoutExisting, removedBlocks } = removePageLinkBlocksForIds(
+    blocks,
+    new Set([childDocId])
+  );
+  const template = existingBlock ?? removedBlocks[0];
+  const linkBlock: DocBlock = template
+    ? {
+        ...template,
+        type: "page-link",
+        linkedDocId: childDocId,
+        content: childTitle.trim() || "Untitled",
+      }
+    : {
+        id: createId(),
+        type: "page-link",
+        linkedDocId: childDocId,
+        content: childTitle.trim() || "Untitled",
+      };
+
+  const trimmed = [...withoutExisting];
+  while (
+    trimmed.length > 0 &&
+    isEmptyUnsyncedParagraph(trimmed[trimmed.length - 1])
+  ) {
+    trimmed.pop();
+  }
+
+  return [...trimmed, linkBlock];
+}
+
+function insertRelativeToPageLinkInList(
+  blocks: DocBlock[],
+  anchorDocId: string,
+  placement: "before" | "after",
+  linkBlock: DocBlock
+): { blocks: DocBlock[]; inserted: boolean } {
+  const idx = blocks.findIndex(
+    (b) => b.type === "page-link" && b.linkedDocId === anchorDocId
+  );
+  if (idx !== -1) {
+    const next = [...blocks];
+    next.splice(placement === "before" ? idx : idx + 1, 0, linkBlock);
+    return { blocks: next, inserted: true };
+  }
+
+  for (let i = 0; i < blocks.length; i += 1) {
+    const block = blocks[i];
+    if (block.type === "columns" && Array.isArray(block.columns)) {
+      for (let c = 0; c < block.columns.length; c += 1) {
+        const res = insertRelativeToPageLinkInList(
+          block.columns[c],
+          anchorDocId,
+          placement,
+          linkBlock
+        );
+        if (res.inserted) {
+          const nextCols = [...block.columns];
+          nextCols[c] = res.blocks;
+          const next = [...blocks];
+          next[i] = { ...block, columns: nextCols };
+          return { blocks: next, inserted: true };
+        }
+      }
+    }
+  }
+
+  return { blocks, inserted: false };
+}
+
+/** Moves or inserts a `page-link` block for `childDocId` immediately before or after `anchorDocId`'s `page-link` block. */
+export function insertPageLinkRelativeInBlocks(
+  blocks: DocBlock[],
+  childDocId: string,
+  childTitle: string,
+  anchorDocId: string,
+  placement: "before" | "after",
+  existingBlock?: DocBlock
+): DocBlock[] {
+  if (childDocId === anchorDocId) return blocks;
+  const { blocks: withoutChild, removedBlocks } = removePageLinkBlocksForIds(
+    blocks,
+    new Set([childDocId])
+  );
+  const template = existingBlock ?? removedBlocks[0];
+  const linkBlock: DocBlock = template
+    ? {
+        ...template,
+        type: "page-link",
+        linkedDocId: childDocId,
+        content: childTitle.trim() || "Untitled",
+      }
+    : {
+        id: createId(),
+        type: "page-link",
+        linkedDocId: childDocId,
+        content: childTitle.trim() || "Untitled",
+      };
+
+  const res = insertRelativeToPageLinkInList(
+    withoutChild,
+    anchorDocId,
+    placement,
+    linkBlock
+  );
+  if (res.inserted) {
+    return res.blocks;
+  }
+  return appendPageLinkToBlocks(withoutChild, childDocId, childTitle, linkBlock);
+}
+
+/**
+ * Ensures every active non-database sub-page (`doc.parentId && !doc.databaseId`) has a corresponding
+ * `page-link` block inside its parent document, and orders sibling sub-pages in `activeDocs`
+ * to match the exact order their `page-link` blocks appear in the parent document.
+ */
+export function reconcileSubpagesWithBlocks(
+  activeDocs: Doc[],
+  activeDatabases: InlineDatabase[] = []
+): { docs: Doc[]; changed: boolean } {
+  if (activeDocs.length === 0) {
+    return { docs: activeDocs, changed: false };
+  }
+
+  const idSet = new Set(activeDocs.map((doc) => doc.id));
+  const dbSet = new Set(activeDatabases.map((db) => db.id));
+  const childrenByParent = new Map<string, Doc[]>();
+
+  for (const doc of activeDocs) {
+    if (doc.databaseId && dbSet.has(doc.databaseId)) continue;
+    if (doc.parentId && idSet.has(doc.parentId) && doc.parentId !== doc.id) {
+      const list = childrenByParent.get(doc.parentId) ?? [];
+      list.push(doc);
+      childrenByParent.set(doc.parentId, list);
+    }
+  }
+
+  if (childrenByParent.size === 0) {
+    return { docs: activeDocs, changed: false };
+  }
+
+  let changed = false;
+  const nextDocs = activeDocs.map((doc) => {
+    const children = childrenByParent.get(doc.id);
+    if (!children || children.length === 0) return doc;
+
+    const existingLinkedIds = new Set(collectPageLinkDocIds(doc.blocks));
+    const missingChildren = children.filter(
+      (child) => !existingLinkedIds.has(child.id)
+    );
+    if (missingChildren.length === 0) return doc;
+
+    let updatedBlocks = doc.blocks;
+    for (const child of missingChildren) {
+      updatedBlocks = appendPageLinkToBlocks(
+        updatedBlocks,
+        child.id,
+        child.title
+      );
+    }
+    changed = true;
+    return { ...doc, blocks: updatedBlocks };
+  });
+
+  const docById = new Map(nextDocs.map((doc) => [doc.id, doc]));
+  const reordered = [...nextDocs];
+
+  for (const [parentId] of childrenByParent) {
+    const parentDoc = docById.get(parentId);
+    if (!parentDoc) continue;
+
+    const slotIndices: number[] = [];
+    const currentChildren: Doc[] = [];
+    for (let i = 0; i < reordered.length; i += 1) {
+      const candidate = reordered[i];
+      if (
+        candidate.parentId === parentId &&
+        candidate.id !== parentId &&
+        !(candidate.databaseId && dbSet.has(candidate.databaseId))
+      ) {
+        slotIndices.push(i);
+        currentChildren.push(candidate);
+      }
+    }
+
+    if (currentChildren.length <= 1) continue;
+
+    const orderedLinkedIds = collectPageLinkDocIds(parentDoc.blocks);
+    const orderRank = new Map(orderedLinkedIds.map((id, idx) => [id, idx]));
+    const sortedChildren = [...currentChildren].sort(
+      (a, b) =>
+        (orderRank.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
+        (orderRank.get(b.id) ?? Number.MAX_SAFE_INTEGER)
+    );
+
+    for (let k = 0; k < slotIndices.length; k += 1) {
+      if (reordered[slotIndices[k]].id !== sortedChildren[k].id) {
+        reordered[slotIndices[k]] = sortedChildren[k];
+        changed = true;
+      }
+    }
+  }
+
+  return changed ? { docs: reordered, changed: true } : { docs: activeDocs, changed: false };
+}
+
 export function applyMoveDoc(
   prev: Doc[],
   docId: string,
-  target: MoveDocTarget
+  target: MoveDocTarget,
+  activeDatabases: InlineDatabase[] = []
 ): { next: Doc[]; changed: boolean } {
   const sourceIndex = prev.findIndex((doc) => doc.id === docId);
   if (sourceIndex === -1) return { next: prev, changed: false };
   const sourceDoc = prev[sourceIndex];
+  const oldParentId = sourceDoc.parentId;
 
   const remaining = prev.filter((doc) => doc.id !== docId);
   let nextParentId: string | undefined;
@@ -331,7 +672,17 @@ export function applyMoveDoc(
       target.placement === "inside" ? targetDoc.id : targetDoc.parentId;
     const targetIdx = remaining.findIndex((doc) => doc.id === target.targetId);
     if (targetIdx === -1) return { next: prev, changed: false };
-    insertAt = target.placement === "before" ? targetIdx : targetIdx + 1;
+    if (target.placement === "inside") {
+      let lastChildIdx = targetIdx;
+      for (let i = targetIdx + 1; i < remaining.length; i += 1) {
+        if (remaining[i].parentId === targetDoc.id) {
+          lastChildIdx = i;
+        }
+      }
+      insertAt = lastChildIdx + 1;
+    } else {
+      insertAt = target.placement === "before" ? targetIdx : targetIdx + 1;
+    }
   } else {
     nextParentId = undefined;
     insertAt = target.position === "start" ? 0 : remaining.length;
@@ -343,10 +694,76 @@ export function applyMoveDoc(
     ? { ...rest, parentId: nextParentId }
     : rest;
 
-  const next = [...remaining];
-  next.splice(insertAt, 0, movedDoc);
+  const draft = [...remaining];
+  draft.splice(insertAt, 0, movedDoc);
+
+  let extractedLinkBlock: DocBlock | undefined;
+  let blocksChanged = false;
+  const now = new Date().toISOString();
+
+  let withParentBlocks = draft.map((doc) => {
+    if (oldParentId && doc.id === oldParentId && oldParentId !== nextParentId) {
+      const removed = removePageLinkBlocksForIds(
+        doc.blocks,
+        new Set([docId])
+      );
+      if (removed.removedBlocks[0]) {
+        extractedLinkBlock = removed.removedBlocks[0];
+      }
+      if (removed.changed) {
+        blocksChanged = true;
+        return { ...doc, blocks: removed.blocks, updatedAt: now };
+      }
+    }
+    return doc;
+  });
+
+  if (nextParentId) {
+    withParentBlocks = withParentBlocks.map((doc) => {
+      if (doc.id !== nextParentId) return doc;
+      const beforeIds = collectPageLinkDocIds(doc.blocks);
+      let nextBlocks: DocBlock[];
+      if (
+        target.type === "doc" &&
+        (target.placement === "before" || target.placement === "after")
+      ) {
+        nextBlocks = insertPageLinkRelativeInBlocks(
+          doc.blocks,
+          docId,
+          sourceDoc.title,
+          target.targetId,
+          target.placement,
+          extractedLinkBlock
+        );
+      } else {
+        nextBlocks = appendPageLinkToBlocks(
+          doc.blocks,
+          docId,
+          sourceDoc.title,
+          extractedLinkBlock
+        );
+      }
+      const afterIds = collectPageLinkDocIds(nextBlocks);
+      const orderOrCountChanged =
+        beforeIds.length !== afterIds.length ||
+        beforeIds.some((id, idx) => id !== afterIds[idx]);
+      if (orderOrCountChanged) {
+        blocksChanged = true;
+        return { ...doc, blocks: nextBlocks, updatedAt: now };
+      }
+      return doc;
+    });
+  }
+
+  const reconciled = reconcileSubpagesWithBlocks(
+    withParentBlocks,
+    activeDatabases
+  );
+  const next = reconciled.docs;
 
   const changed =
+    blocksChanged ||
+    reconciled.changed ||
     next.length !== prev.length ||
     next.some(
       (doc, idx) =>

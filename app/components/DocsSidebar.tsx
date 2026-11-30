@@ -11,6 +11,10 @@ import {
 } from "react";
 import { Icon } from "../assets/icons";
 import type { InlineDatabase } from "../lib/database-types";
+import {
+  collectBlockTreeChildRefs,
+  collectPageLinkDocIds,
+} from "../lib/docs-storage";
 import { useDocs } from "../lib/docs-store";
 import { type Doc, getDocAncestors } from "../lib/docs-utils";
 import { updateUiPrefs, useUiPrefs } from "../lib/ui-prefs";
@@ -118,6 +122,7 @@ export function DocsSidebar({ onNavigate }: { onNavigate?: () => void }) {
 
   const { rootDocs, childrenByParent, dbsByParentDoc } = useMemo(() => {
     const idSet = new Set(docs.map((doc) => doc.id));
+    const docById = new Map(docs.map((doc) => [doc.id, doc]));
     const dbSet = new Set(databases.map((db) => db.id));
     const roots: Doc[] = [];
     const childMap = new Map<string, Doc[]>();
@@ -143,6 +148,34 @@ export function DocsSidebar({ onNavigate }: { onNavigate?: () => void }) {
       } else {
         roots.push(doc);
       }
+    }
+
+    for (const [parentId, list] of childMap) {
+      if (list.length <= 1) continue;
+      const parentDoc = docById.get(parentId);
+      if (!parentDoc) continue;
+      const orderedIds = collectPageLinkDocIds(parentDoc.blocks);
+      const rank = new Map(orderedIds.map((id, idx) => [id, idx]));
+      list.sort(
+        (a, b) =>
+          (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
+          (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER)
+      );
+    }
+
+    for (const [parentId, list] of dbMap) {
+      if (list.length <= 1) continue;
+      const parentDoc = docById.get(parentId);
+      if (!parentDoc) continue;
+      const orderedDbIds = collectBlockTreeChildRefs(parentDoc.blocks)
+        .filter((ref) => ref.kind === "db")
+        .map((ref) => ref.id);
+      const rank = new Map(orderedDbIds.map((id, idx) => [id, idx]));
+      list.sort(
+        (a, b) =>
+          (rank.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
+          (rank.get(b.id) ?? Number.MAX_SAFE_INTEGER)
+      );
     }
 
     return {

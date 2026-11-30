@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { Icon } from "../../assets/icons";
+import { PageItemMenu } from "../PageItemMenu";
 import {
   type DatabaseView,
   formatNumberProperty,
@@ -68,8 +69,15 @@ export function DatabaseGalleryView({
           return (
             <article
               key={row.id}
-              className="db-gallery-card flex flex-col overflow-hidden rounded-lg border border-border bg-canvas transition-colors"
+              className="db-gallery-card group/peekitem flex flex-col overflow-hidden rounded-lg border border-border bg-canvas transition-colors"
             >
+              <div className="absolute end-2 top-2 z-[2]">
+                <PageItemMenu
+                  docId={row.id}
+                  title={row.title.trim() || "Untitled"}
+                  className="border border-border bg-canvas/90 shadow-sm backdrop-blur"
+                />
+              </div>
               {coverBg ? (
                 <div
                   aria-hidden="true"

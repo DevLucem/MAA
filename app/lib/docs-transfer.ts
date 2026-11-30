@@ -19,6 +19,8 @@ import {
 import {
   type AgentChatSession,
   type HermesAgentConfig,
+  type HermesAgentProfile,
+  normalizeAgentProfiles,
   normalizeAgentSessions,
   normalizeHermesConfig,
 } from "./hermes-client";
@@ -62,6 +64,7 @@ export interface WorkspaceTodosExport {
 
 export interface WorkspaceAgentExport {
   config: HermesAgentConfig;
+  agents?: HermesAgentProfile[];
   sessions: AgentChatSession[];
 }
 
@@ -919,8 +922,11 @@ export function parseWorkspaceImport(
         `Skipped ${skippedSessionCount} invalid or duplicate agent ${skippedSessionCount === 1 ? "session" : "sessions"}.`
       );
     }
+    const agents = normalizeAgentProfiles(agentObj.agents, agentObj.config);
+    const defaultAgent = agents.find((a) => a.isDefault) ?? agents[0];
     agent = {
-      config: normalizeHermesConfig(agentObj.config),
+      config: normalizeHermesConfig(defaultAgent ?? agentObj.config),
+      agents,
       sessions,
     };
   }

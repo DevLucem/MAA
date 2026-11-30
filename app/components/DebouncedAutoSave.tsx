@@ -39,6 +39,7 @@ export function DebouncedAutoSave() {
     useTodos();
   const {
     hydratedRevision: agentRev,
+    agents: agentProfiles,
     config: agentConfig,
     sessions: agentSessions,
     isStreaming,
@@ -56,6 +57,8 @@ export function DebouncedAutoSave() {
     const docsSnap = getDocsSnapshot();
     const financeSnap = getFinanceSnapshot();
     const todosSnap = getTodosSnapshot();
+    const defaultAgent =
+      agentProfiles.find((a) => a.isDefault) ?? agentProfiles[0] ?? agentConfig;
     return JSON.stringify({
       format: WORKSPACE_EXPORT_FORMAT,
       schemaVersion: WORKSPACE_EXPORT_SCHEMA_VERSION,
@@ -64,12 +67,14 @@ export function DebouncedAutoSave() {
       finance: financeSnap,
       todos: todosSnap,
       agent: {
-        config: agentConfig,
+        config: defaultAgent,
+        agents: agentProfiles,
         sessions: agentSessions,
       },
     });
   }, [
     agentConfig,
+    agentProfiles,
     agentSessions,
     getDocsSnapshot,
     getFinanceSnapshot,

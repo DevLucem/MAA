@@ -1,6 +1,6 @@
 import type React from "react";
 import { duplicateBlocksWithFreshIds } from "../../lib/docs-storage";
-import type { DocBlock } from "../../lib/docs-utils";
+import { createId, type DocBlock } from "../../lib/docs-utils";
 
 export function placeCaretAtEnd(el: HTMLElement) {
   el.focus();
@@ -73,4 +73,43 @@ export function mutateBlockListTree(
 /** Clones a block (and any nested column sub-blocks) with fresh unique IDs. */
 export function cloneBlockWithFreshIds(block: DocBlock): DocBlock {
   return duplicateBlocksWithFreshIds([block])[0];
+}
+
+/** Moves `sourceId` to the position of `targetId` across top-level blocks and column lists. */
+export function moveBlockInTree(
+  blocks: DocBlock[],
+  sourceId: string,
+  targetId: string
+): DocBlock[] {
+  if (sourceId === targetId) return blocks;
+  const sourceList = findBlockParentList(blocks, sourceId);
+  const targetList = findBlockParentList(blocks, targetId);
+  if (!sourceList || !targetList) return blocks;
+
+  if (sourceList === targetList) {
+    return mutateBlockListTree(blocks, sourceId, (list, fromIdx) => {
+      const toIdx = list.findIndex((b) => b.id === targetId);
+      if (toIdx === -1 || fromIdx === toIdx) return list;
+      const copy = [...list];
+      const [moved] = copy.splice(fromIdx, 1);
+      copy.splice(toIdx, 0, moved);
+      return copy;
+    });
+  }
+
+  const sourceBlock = sourceList.find((b) => b.id === sourceId);
+  if (!sourceBlock || sourceBlock.type === "columns") return blocks;
+
+  const withoutSource = mutateBlockListTree(blocks, sourceId, (list) => {
+    const filtered = list.filter((b) => b.id !== sourceId);
+    return filtered.length > 0
+      ? filtered
+      : [{ id: createId(), type: "paragraph", content: "" }];
+  });
+
+  return mutateBlockListTree(withoutSource, targetId, (list, toIdx) => {
+    const copy = [...list];
+    copy.splice(toIdx, 0, sourceBlock);
+    return copy;
+  });
 }

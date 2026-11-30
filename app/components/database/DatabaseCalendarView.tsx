@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Icon } from "../../assets/icons";
+import { PageItemMenu } from "../PageItemMenu";
 import {
   addMonthsPlainDate,
   type DatabaseView,
@@ -215,20 +216,29 @@ export function DatabaseCalendarView({
 
                   <div className="space-y-1">
                     {cellDocs.slice(0, 3).map(({ doc }) => (
-                      <Link
+                      <div
                         key={doc.id}
-                        href={`/docs/${doc.id}`}
-                        className="flex items-center gap-1 truncate rounded border border-border bg-surface px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:border-primary hover:bg-secondary"
+                        className="group/peekitem relative flex items-center"
                       >
-                        {doc.icon && (
-                          <span aria-hidden="true" className="shrink-0">
-                            {doc.icon}
+                        <Link
+                          href={`/docs/${doc.id}`}
+                          className="flex min-w-0 flex-1 items-center gap-1 truncate rounded border border-border bg-surface px-1.5 py-0.5 pe-5 text-[11px] font-medium text-foreground hover:border-primary hover:bg-secondary"
+                        >
+                          {doc.icon && (
+                            <span aria-hidden="true" className="shrink-0">
+                              {doc.icon}
+                            </span>
+                          )}
+                          <span className="truncate">
+                            {doc.title.trim() || "Untitled"}
                           </span>
-                        )}
-                        <span className="truncate">
-                          {doc.title.trim() || "Untitled"}
-                        </span>
-                      </Link>
+                        </Link>
+                        <PageItemMenu
+                          docId={doc.id}
+                          title={doc.title.trim() || "Untitled"}
+                          className="absolute end-0.5 size-4!"
+                        />
+                      </div>
                     ))}
                     {cellDocs.length > 3 && (
                       <span className="block px-1 text-[10px] text-muted">

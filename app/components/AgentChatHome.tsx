@@ -57,6 +57,7 @@ const ENDPOINT_BADGES: Record<
 export function AgentChatHome() {
   const baseId = useId();
   const promptInputId = `${baseId}-prompt`;
+  const agentSelectId = `${baseId}-agent-select`;
   const endpointSelectId = `${baseId}-endpoint-select`;
   const sessionSelectId = `${baseId}-session-select`;
   const jobNameInputId = `${baseId}-job-name`;
@@ -64,6 +65,9 @@ export function AgentChatHome() {
   const jobScheduleInputId = `${baseId}-job-schedule`;
 
   const {
+    agents,
+    activeAgent,
+    setActiveAgentId,
     config,
     updateConfig,
     sessions,
@@ -326,13 +330,17 @@ export function AgentChatHome() {
                       <Icon name="bot" className="size-6 text-primary" />
                     </div>
                     <h1 className="text-2xl font-bold tracking-tight text-foreground">
-                      Hermes Workspace Agent
+                      {activeAgent.username.trim() || "Hermes"} Workspace Agent
                     </h1>
                     <p className="mx-auto max-w-lg text-sm text-muted">
                       Ask questions about your Docs and Finance data or launch
                       multi-step agent runs.
                     </p>
                     <div className="flex flex-wrap items-center justify-center gap-2 pt-1 text-xs text-muted">
+                      <span className="rounded-full border border-border bg-surface px-2.5 py-1 font-medium text-[11px] text-foreground">
+                        Agent: {activeAgent.username.trim() || "Hermes"}
+                        {activeAgent.isDefault ? " (Default)" : ""}
+                      </span>
                       <span className="rounded-full border border-border bg-surface px-2.5 py-1 font-mono text-[11px]">
                         {endpointMeta.path}
                       </span>
@@ -401,7 +409,11 @@ export function AgentChatHome() {
                                   name="bot"
                                   className="size-3.5 text-primary"
                                 />
-                                <span>Hermes</span>
+                                <span>
+                                  {message.agentUsername ||
+                                    activeAgent.username.trim() ||
+                                    "Hermes"}
+                                </span>
                               </span>
                               <div className="flex items-center gap-2 font-mono text-[10px]">
                                 {message.endpointUsed && (
@@ -480,7 +492,12 @@ export function AgentChatHome() {
                                 name="sync"
                                 className="size-3.5 animate-spin text-primary"
                               />
-                              <span>Hermes is thinking…</span>
+                              <span>
+                                {message.agentUsername ||
+                                  activeAgent.username.trim() ||
+                                  "Hermes"}{" "}
+                                is thinking…
+                              </span>
                             </div>
                           ) : null}
 
@@ -597,7 +614,7 @@ export function AgentChatHome() {
               className="mx-auto max-w-3xl space-y-2"
             >
               <label htmlFor={promptInputId} className="sr-only">
-                Message Hermes Agent
+                Message {activeAgent.username.trim() || "Hermes"} Agent
               </label>
               <div className="rounded-xl border border-border bg-canvas p-2.5 shadow-sm focus-within:border-primary">
                 <textarea
@@ -606,13 +623,34 @@ export function AgentChatHome() {
                   value={input}
                   onChange={(e) => setInput(e.currentTarget.value)}
                   onKeyDown={handleTextareaKeyDown}
-                  placeholder="Ask Hermes anything, run a task, or analyze your workspace… (Enter to send, Shift+Enter for newline)"
+                  placeholder={`Ask ${activeAgent.username.trim() || "Hermes"} anything, run a task, or analyze your workspace… (Enter to send, Shift+Enter for newline)`}
                   className="chat-composer-textarea resize-none border-0 bg-transparent text-sm text-foreground placeholder:text-muted focus:outline-none"
                 />
 
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
-                  {/* Left Composer Controls: Endpoint selector + Workspace Context pill */}
+                  {/* Left Composer Controls: Agent selector + Endpoint selector + Workspace Context pill */}
                   <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1">
+                      <label htmlFor={agentSelectId} className="sr-only">
+                        Active Agent
+                      </label>
+                      <select
+                        id={agentSelectId}
+                        value={activeAgent.id}
+                        onChange={(e) =>
+                          setActiveAgentId(e.currentTarget.value)
+                        }
+                        className="h-7 rounded-md border border-border bg-surface px-2 text-[11px] font-medium text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+                      >
+                        {agents.map((agent) => (
+                          <option key={agent.id} value={agent.id}>
+                            @{agent.username.trim() || "Hermes"}
+                            {agent.isDefault ? " (Default)" : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
                     <div className="flex items-center gap-1">
                       <label htmlFor={endpointSelectId} className="sr-only">
                         Hermes API Endpoint

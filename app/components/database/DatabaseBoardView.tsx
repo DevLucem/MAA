@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Icon } from "../../assets/icons";
+import { PageItemMenu } from "../PageItemMenu";
 import {
   type DatabaseView,
   formatNumberProperty,
@@ -178,28 +179,35 @@ export function DatabaseBoardView({
                     setDraggedDocId(null);
                     setDropGroupKey(null);
                   }}
-                  className={`rounded-md border border-border bg-canvas p-2.5 shadow-xs transition-colors hover:border-muted ${
+                  className={`group/peekitem rounded-md border border-border bg-canvas p-2.5 shadow-xs transition-colors hover:border-muted ${
                     draggedDocId === row.id ? "opacity-50" : ""
                   }`}
                 >
-                  <Link
-                    href={`/docs/${row.id}`}
-                    className="flex items-start gap-1.5 text-sm font-medium text-foreground hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
-                  >
-                    {row.icon ? (
-                      <span aria-hidden="true" className="shrink-0">
-                        {row.icon}
+                  <div className="flex items-start gap-1">
+                    <Link
+                      href={`/docs/${row.id}`}
+                      className="flex min-w-0 flex-1 items-start gap-1.5 text-sm font-medium text-foreground hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
+                    >
+                      {row.icon ? (
+                        <span aria-hidden="true" className="shrink-0">
+                          {row.icon}
+                        </span>
+                      ) : (
+                        <Icon
+                          name="document"
+                          className="mt-0.5 size-3.5 shrink-0 text-muted"
+                        />
+                      )}
+                      <span className="break-words">
+                        {row.title.trim() || "Untitled"}
                       </span>
-                    ) : (
-                      <Icon
-                        name="document"
-                        className="mt-0.5 size-3.5 shrink-0 text-muted"
-                      />
-                    )}
-                    <span className="break-words">
-                      {row.title.trim() || "Untitled"}
-                    </span>
-                  </Link>
+                    </Link>
+                    <PageItemMenu
+                      docId={row.id}
+                      title={row.title.trim() || "Untitled"}
+                      className="-me-1 -mt-0.5"
+                    />
+                  </div>
 
                   {cardProps.length > 0 && (
                     <div className="mt-2 space-y-1">

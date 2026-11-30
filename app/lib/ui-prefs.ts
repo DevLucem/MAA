@@ -20,6 +20,7 @@ export interface UiPrefs {
   todosActiveTab?: UiTodoRange;
   todosLayoutsByTab?: Record<UiTodoRange, UiTodoLayout>;
   agentActiveSessionId?: string;
+  agentActiveAgentId?: string;
   agentWidgetMode?: UiAgentWidgetMode;
   recentRoutes?: string[];
 }
@@ -93,6 +94,9 @@ function normalizeUiPrefs(raw: unknown): UiPrefs {
 
   if (typeof obj.agentActiveSessionId === "string" && obj.agentActiveSessionId) {
     prefs.agentActiveSessionId = obj.agentActiveSessionId;
+  }
+  if (typeof obj.agentActiveAgentId === "string" && obj.agentActiveAgentId) {
+    prefs.agentActiveAgentId = obj.agentActiveAgentId;
   }
   if (
     obj.agentWidgetMode === "closed" ||

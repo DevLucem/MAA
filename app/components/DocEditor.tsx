@@ -48,6 +48,7 @@ import {
   findBlockParentList,
   isImeConfirming,
   mapBlocksTree,
+  moveBlockInTree,
   mutateBlockListTree,
   placeCaretAtEnd,
 } from "./editor/block-tree";
@@ -59,8 +60,9 @@ function getProseWidthClass(fullWidth?: boolean): string {
   return fullWidth ? "w-full" : "mx-auto w-full max-w-4xl";
 }
 
-export function DocEditor() {
-  const { id } = useParams<{ id: string }>();
+export function DocEditor({ docId }: { docId?: string } = {}) {
+  const params = useParams<{ id: string }>();
+  const id = docId ?? params?.id ?? "";
   const router = useRouter();
   const {
     docs,
@@ -69,6 +71,7 @@ export function DocEditor() {
     getDatabase,
     createDoc,
     createDatabase,
+    duplicateDoc,
     updateDoc,
     restoreDocs,
     hydrated,
@@ -466,19 +469,7 @@ export function DocEditor() {
       }
 
       if (type === "page-link") {
-        const child = createDoc(doc.id);
-        const updatedBlocks = mapBlocksTree(doc.blocks, (b) =>
-          b.id === blockId
-            ? {
-                id: b.id,
-                type: "page-link",
-                linkedDocId: child.id,
-                content: "Untitled",
-                ...(b.syncGroupId ? { syncGroupId: b.syncGroupId } : {}),
-              }
-            : b
-        );
-        updateDoc(doc.id, { blocks: updatedBlocks });
+        createDoc(doc.id, { replaceBlockId: blockId });
         setSlashState(null);
         setBlockMenu(null);
         return;
@@ -640,6 +631,12 @@ export function DocEditor() {
   const handleDuplicateBlock = useCallback(
     (blockId: string) => {
       if (!doc) return;
+      const targetBlock = findBlockInTree(doc.blocks, blockId);
+      if (targetBlock?.type === "page-link" && targetBlock.linkedDocId) {
+        duplicateDoc(targetBlock.linkedDocId);
+        setBlockMenu(null);
+        return;
+      }
       let cloneId = "";
       const nextBlocks = mutateBlockListTree(
         doc.blocks,
@@ -656,7 +653,7 @@ export function DocEditor() {
       if (cloneId) pendingFocusIdRef.current = cloneId;
       setBlockMenu(null);
     },
-    [doc, updateDoc]
+    [doc, duplicateDoc, updateDoc]
   );
 
   const handleCopyBlock = useCallback(
@@ -929,12 +926,12 @@ export function DocEditor() {
         setDragOverBlockId(null);
         return;
       }
-      const fromIdx = doc.blocks.findIndex((b) => b.id === draggedBlockId);
-      const toIdx = doc.blocks.findIndex((b) => b.id === targetBlockId);
-      if (fromIdx !== -1 && toIdx !== -1) {
-        const nextBlocks = [...doc.blocks];
-        const [moved] = nextBlocks.splice(fromIdx, 1);
-        nextBlocks.splice(toIdx, 0, moved);
+      const nextBlocks = moveBlockInTree(
+        doc.blocks,
+        draggedBlockId,
+        targetBlockId
+      );
+      if (nextBlocks !== doc.blocks) {
         updateDoc(doc.id, { blocks: nextBlocks });
       }
       setDraggedBlockId(null);

@@ -5,7 +5,9 @@ import type React from "react";
 import { useEffect, useRef } from "react";
 import { Icon } from "../../assets/icons";
 import type { InlineDatabase } from "../../lib/database-types";
+import { collectBlockTreeChildRefs } from "../../lib/docs-storage";
 import type { Doc, MoveDocTarget } from "../../lib/docs-utils";
+import { useSidePeek } from "../../lib/side-peek-store";
 import { DATABASE_VIEW_ICONS } from "../InlineDatabaseBlock";
 
 export interface DocTreeNodeProps {
@@ -80,15 +82,58 @@ export function DocTreeNode({
   onNavigate,
 }: DocTreeNodeProps) {
   const handleRef = useRef<HTMLButtonElement>(null);
+  const { peek } = useSidePeek();
   const children = childrenByParent.get(doc.id) ?? [];
   const childDbs = dbsByParentDoc.get(doc.id) ?? [];
   const hasChildren = children.length > 0 || childDbs.length > 0;
   const isExpanded = !collapsedIds.has(doc.id);
   const href = `/docs/${doc.id}`;
   const isActive = pathname === href;
+  const isPeekActive = Boolean(
+    peek && peek.pathname === pathname && peek.docId === doc.id
+  );
   const title = doc.title.trim() || "Untitled";
   const isBeingDragged = draggedDocId === doc.id;
   const isGrabbed = grabbedDocId === doc.id;
+
+  const orderedEntries: Array<
+    { kind: "db"; db: InlineDatabase } | { kind: "doc"; child: Doc }
+  > = [];
+  if (hasChildren && isExpanded) {
+    const childById = new Map(children.map((c) => [c.id, c]));
+    const dbById = new Map(childDbs.map((db) => [db.id, db]));
+    const seenDocs = new Set<string>();
+    const seenDbs = new Set<string>();
+
+    for (const ref of collectBlockTreeChildRefs(doc.blocks)) {
+      if (ref.kind === "doc") {
+        const match = childById.get(ref.id);
+        if (match && !seenDocs.has(match.id)) {
+          seenDocs.add(match.id);
+          orderedEntries.push({ kind: "doc", child: match });
+        }
+      } else {
+        const match = dbById.get(ref.id);
+        if (match && !seenDbs.has(match.id)) {
+          seenDbs.add(match.id);
+          orderedEntries.push({ kind: "db", db: match });
+        }
+      }
+    }
+
+    for (const db of childDbs) {
+      if (!seenDbs.has(db.id)) {
+        seenDbs.add(db.id);
+        orderedEntries.push({ kind: "db", db });
+      }
+    }
+    for (const child of children) {
+      if (!seenDocs.has(child.id)) {
+        seenDocs.add(child.id);
+        orderedEntries.push({ kind: "doc", child });
+      }
+    }
+  }
 
   useEffect(() => {
     onRegisterHandleRef(doc.id, handleRef.current);
@@ -103,7 +148,9 @@ export function DocTreeNode({
         className={`group flex items-center gap-0.5 rounded-md pe-1 transition-colors ${
           isActive
             ? "bg-secondary font-medium text-foreground"
-            : "text-muted hover:bg-secondary/70 hover:text-foreground"
+            : isPeekActive
+              ? "bg-secondary/70 font-medium text-foreground"
+              : "text-muted hover:bg-secondary/70 hover:text-foreground"
         } ${isBeingDragged ? "opacity-50" : ""} ${
           isGrabbed ? "ring-2 ring-primary" : ""
         } ${getDropRowClass(doc.id, dropTarget)}`}
@@ -188,7 +235,38 @@ export function DocTreeNode({
 
       {hasChildren && isExpanded && (
         <ul className="mt-0.5 space-y-0.5">
-          {childDbs.map((db) => {
+          {orderedEntries.map((entry) => {
+            if (entry.kind === "doc") {
+              const { child } = entry;
+              return (
+                <DocTreeNode
+                  key={`doc-${child.id}`}
+                  doc={child}
+                  childrenByParent={childrenByParent}
+                  dbsByParentDoc={dbsByParentDoc}
+                  depth={depth + 1}
+                  pathname={pathname}
+                  activeViewParam={activeViewParam}
+                  collapsedIds={collapsedIds}
+                  expandedDbIds={expandedDbIds}
+                  draggedDocId={draggedDocId}
+                  dropTarget={dropTarget}
+                  grabbedDocId={grabbedDocId}
+                  onToggleBranch={onToggleBranch}
+                  onToggleDbBranch={onToggleDbBranch}
+                  onCreateChild={onCreateChild}
+                  onCreateDbRow={onCreateDbRow}
+                  onDeleteDbView={onDeleteDbView}
+                  onStartPointerDrag={onStartPointerDrag}
+                  onRegisterHandleRef={onRegisterHandleRef}
+                  onHandleKeyDown={onHandleKeyDown}
+                  onHandleBlur={onHandleBlur}
+                  onNavigate={onNavigate}
+                />
+              );
+            }
+
+            const { db } = entry;
             const dbHref = `/docs/db/${encodeURIComponent(db.id)}`;
             const isDbActive = pathname === dbHref;
             const dbExpanded = expandedDbIds.has(db.id);
@@ -201,7 +279,7 @@ export function DocTreeNode({
               : null;
 
             return (
-              <li key={db.id}>
+              <li key={`db-${db.id}`}>
                 <div
                   className={`group flex items-center gap-0.5 rounded-md pe-1 transition-colors ${
                     isDbActive && !dbExpanded
@@ -322,33 +400,6 @@ export function DocTreeNode({
               </li>
             );
           })}
-
-          {children.map((child) => (
-            <DocTreeNode
-              key={child.id}
-              doc={child}
-              childrenByParent={childrenByParent}
-              dbsByParentDoc={dbsByParentDoc}
-              depth={depth + 1}
-              pathname={pathname}
-              activeViewParam={activeViewParam}
-              collapsedIds={collapsedIds}
-              expandedDbIds={expandedDbIds}
-              draggedDocId={draggedDocId}
-              dropTarget={dropTarget}
-              grabbedDocId={grabbedDocId}
-              onToggleBranch={onToggleBranch}
-              onToggleDbBranch={onToggleDbBranch}
-              onCreateChild={onCreateChild}
-              onCreateDbRow={onCreateDbRow}
-              onDeleteDbView={onDeleteDbView}
-              onStartPointerDrag={onStartPointerDrag}
-              onRegisterHandleRef={onRegisterHandleRef}
-              onHandleKeyDown={onHandleKeyDown}
-              onHandleBlur={onHandleBlur}
-              onNavigate={onNavigate}
-            />
-          ))}
         </ul>
       )}
     </li>

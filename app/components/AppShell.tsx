@@ -6,6 +6,7 @@ import { Icon } from "../assets/icons";
 import { AgentProvider, useAgent } from "../lib/agent-store";
 import { DocsProvider } from "../lib/docs-store";
 import { FinanceProvider } from "../lib/finance-store";
+import { SidePeekProvider } from "../lib/side-peek-store";
 import { TodosProvider } from "../lib/todos-store";
 import {
   recordRecentRoute,
@@ -23,6 +24,7 @@ import { DocsSidebar } from "./DocsSidebar";
 import { FinanceSidebar } from "./FinanceSidebar";
 import { TransactionDialogHost } from "./finance/TransactionDialog";
 import { SettingsDialog } from "./SettingsDialog";
+import { SidePeekPanel } from "./SidePeekPanel";
 import { TodoDialogsHost } from "./todos/TodoDialogsHost";
 import { TodosSidebar } from "./TodosSidebar";
 
@@ -122,6 +124,9 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
           <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
             <main className="scroll-region min-w-0 flex-1">{children}</main>
             <Suspense fallback={null}>
+              <SidePeekPanel />
+            </Suspense>
+            <Suspense fallback={null}>
               <AgentRightSidebar />
             </Suspense>
           </div>
@@ -147,13 +152,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <WorkspaceServerProvider>
       <DocsProvider>
-        <FinanceProvider>
-          <TodosProvider>
-            <AgentProvider>
-              <AppShellInner>{children}</AppShellInner>
-            </AgentProvider>
-          </TodosProvider>
-        </FinanceProvider>
+        <SidePeekProvider>
+          <FinanceProvider>
+            <TodosProvider>
+              <AgentProvider>
+                <AppShellInner>{children}</AppShellInner>
+              </AgentProvider>
+            </TodosProvider>
+          </FinanceProvider>
+        </SidePeekProvider>
       </DocsProvider>
     </WorkspaceServerProvider>
   );

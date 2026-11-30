@@ -4,6 +4,7 @@ import botSvg from "./bot.svg";
 import calendarSvg from "./calendar.svg";
 import checkCircleSvg from "./check-circle.svg";
 import chevronRightSvg from "./chevron-right.svg";
+import chevronsRightSvg from "./chevrons-right.svg";
 import copySvg from "./copy.svg";
 import databaseSvg from "./database.svg";
 import documentSvg from "./document.svg";
@@ -62,6 +63,7 @@ const ICONS = {
   calendar: assetUrl(calendarSvg),
   "check-circle": assetUrl(checkCircleSvg),
   "chevron-right": assetUrl(chevronRightSvg),
+  "chevrons-right": assetUrl(chevronsRightSvg),
   copy: assetUrl(copySvg),
   database: assetUrl(databaseSvg),
   document: assetUrl(documentSvg),

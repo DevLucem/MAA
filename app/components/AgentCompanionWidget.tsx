@@ -26,9 +26,15 @@ const MINI_STARTERS = [
 function MiniAgentChatPanel({ mode }: { mode: "floating" | "sidebar" }) {
   const baseId = useId();
   const sessionSelectId = `${baseId}-session`;
+  const agentSelectId = `${baseId}-agent`;
   const promptInputId = `${baseId}-prompt`;
 
   const {
+    agents,
+    activeAgent,
+    setActiveAgentId,
+    config,
+    updateConfig,
     sessions,
     activeSession,
     setActiveSessionId,
@@ -182,7 +188,7 @@ function MiniAgentChatPanel({ mode }: { mode: "floating" | "sidebar" }) {
             </div>
             <div className="space-y-1 px-2">
               <p className="text-sm font-semibold text-foreground">
-                Hermes Assistant
+                {activeAgent.username.trim() || "Hermes"} Assistant
               </p>
               <p className="text-xs text-muted">
                 Ask questions while working across Docs and Finance.
@@ -220,6 +226,17 @@ function MiniAgentChatPanel({ mode }: { mode: "floating" | "sidebar" }) {
                       : "w-full rounded-bl-xs border border-border bg-canvas text-foreground"
                   }`}
                 >
+                  {!isUser && (
+                    <div className="mb-1 flex items-center gap-1 border-b border-border/60 pb-1 text-[10px] font-semibold text-foreground">
+                      <Icon name="bot" className="size-3 text-primary" />
+                      <span>
+                        {message.agentUsername ||
+                          activeAgent.username.trim() ||
+                          "Hermes"}
+                      </span>
+                    </div>
+                  )}
+
                   {message.thinking && (
                     <details className="mb-1.5 rounded border border-border bg-surface/60 px-2 py-1 text-[11px]">
                       <summary className="cursor-pointer font-medium text-muted select-none">
@@ -267,7 +284,12 @@ function MiniAgentChatPanel({ mode }: { mode: "floating" | "sidebar" }) {
                         name="sync"
                         className="size-3 animate-spin text-primary"
                       />
-                      <span>Hermes is thinking…</span>
+                      <span>
+                        {message.agentUsername ||
+                          activeAgent.username.trim() ||
+                          "Hermes"}{" "}
+                        is thinking…
+                      </span>
                     </div>
                   ) : null}
 
@@ -369,37 +391,78 @@ function MiniAgentChatPanel({ mode }: { mode: "floating" | "sidebar" }) {
         className="shrink-0 border-t border-border bg-canvas/80 p-2.5"
       >
         <label htmlFor={promptInputId} className="sr-only">
-          Message Hermes Agent
+          Message {activeAgent.username.trim() || "Hermes"} Agent
         </label>
-        <div className="flex items-end gap-1.5 rounded-xl border border-border bg-surface p-2 focus-within:border-primary">
+        <div className="space-y-1.5 rounded-xl border border-border bg-surface p-2 focus-within:border-primary">
           <textarea
             id={promptInputId}
             name="prompt"
             value={input}
             onChange={(e) => setInput(e.currentTarget.value)}
             onKeyDown={handleTextareaKeyDown}
-            placeholder="Ask Hermes… (Enter to send)"
-            className="chat-composer-textarea max-h-32 min-h-8 flex-1 resize-none border-0 bg-transparent text-xs text-foreground placeholder:text-muted focus:outline-none"
+            placeholder={`Ask ${activeAgent.username.trim() || "Hermes"}… (Enter to send)`}
+            className="chat-composer-textarea max-h-32 min-h-8 w-full resize-none border-0 bg-transparent text-xs text-foreground placeholder:text-muted focus:outline-none"
           />
-          {isStreaming ? (
-            <button
-              type="button"
-              onClick={() => void stopRun()}
-              aria-label="Stop current run"
-              className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-danger/40 bg-danger/10 text-danger transition-colors hover:bg-danger/20 focus-visible:outline-2 focus-visible:outline-danger"
-            >
-              <Icon name="stop" className="size-3.5" />
-            </button>
-          ) : (
-            <button
-              type="submit"
-              disabled={!input.trim()}
-              aria-label="Send message"
-              className="primary inline-flex size-7 shrink-0 items-center justify-center rounded-lg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-40"
-            >
-              <Icon name="send" className="size-3.5" />
-            </button>
-          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-border/60 pt-1.5">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <label htmlFor={agentSelectId} className="sr-only">
+                Active Agent
+              </label>
+              <select
+                id={agentSelectId}
+                value={activeAgent.id}
+                onChange={(e) => setActiveAgentId(e.currentTarget.value)}
+                className="h-6 max-w-36 truncate rounded border border-border bg-canvas px-1.5 text-[11px] font-medium text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                {agents.map((agent) => (
+                  <option key={agent.id} value={agent.id}>
+                    @{agent.username.trim() || "Hermes"}
+                    {agent.isDefault ? " (Default)" : ""}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                aria-pressed={config.includeWorkspaceContext}
+                onClick={() =>
+                  updateConfig({
+                    includeWorkspaceContext: !config.includeWorkspaceContext,
+                  })
+                }
+                className={`inline-flex h-6 items-center rounded border px-1.5 text-[10px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-primary ${
+                  config.includeWorkspaceContext
+                    ? "border-primary/40 bg-primary/10 text-foreground"
+                    : "border-border bg-canvas text-muted hover:text-foreground"
+                }`}
+              >
+                <span>
+                  Context: {config.includeWorkspaceContext ? "On" : "Off"}
+                </span>
+              </button>
+            </div>
+
+            {isStreaming ? (
+              <button
+                type="button"
+                onClick={() => void stopRun()}
+                aria-label="Stop current run"
+                className="inline-flex size-6 shrink-0 items-center justify-center rounded-md border border-danger/40 bg-danger/10 text-danger transition-colors hover:bg-danger/20 focus-visible:outline-2 focus-visible:outline-danger"
+              >
+                <Icon name="stop" className="size-3" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!input.trim()}
+                aria-label="Send message"
+                className="primary inline-flex size-6 shrink-0 items-center justify-center rounded-md transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-40"
+              >
+                <Icon name="send" className="size-3" />
+              </button>
+            )}
+          </div>
         </div>
       </form>
     </div>

@@ -26,6 +26,19 @@ export const DEFAULT_HERMES_CONFIG: HermesAgentConfig = {
   includeWorkspaceContext: true,
 };
 
+export interface HermesAgentProfile extends HermesAgentConfig {
+  id: string;
+  username: string;
+  isDefault: boolean;
+}
+
+export const DEFAULT_HERMES_AGENT: HermesAgentProfile = {
+  id: "default-agent",
+  username: "Hermes",
+  isDefault: true,
+  ...DEFAULT_HERMES_CONFIG,
+};
+
 export interface AgentToolStep {
   id: string;
   name: string;
@@ -47,6 +60,8 @@ export interface AgentChatMessage {
   role: "user" | "assistant" | "system";
   content: string;
   createdAt: string;
+  agentId?: string;
+  agentUsername?: string;
   runId?: string;
   responseId?: string;
   endpointUsed?: HermesEndpointMode;
@@ -64,6 +79,7 @@ export interface AgentChatSession {
   createdAt: string;
   updatedAt: string;
   messages: AgentChatMessage[];
+  agentId?: string;
   activeRunId?: string;
   lastResponseId?: string;
 }
@@ -129,6 +145,80 @@ export function normalizeHermesConfig(raw: unknown): HermesAgentConfig {
   };
 }
 
+export function normalizeAgentProfile(
+  raw: unknown,
+  fallbackIndex = 0
+): HermesAgentProfile | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const base = normalizeHermesConfig(obj);
+  const id =
+    typeof obj.id === "string" && obj.id.trim()
+      ? obj.id.trim()
+      : fallbackIndex === 0
+        ? DEFAULT_HERMES_AGENT.id
+        : createId();
+  const username =
+    typeof obj.username === "string" && obj.username.trim()
+      ? obj.username.trim()
+      : typeof obj.name === "string" && obj.name.trim()
+        ? obj.name.trim()
+        : fallbackIndex === 0
+          ? DEFAULT_HERMES_AGENT.username
+          : `Agent ${fallbackIndex + 1}`;
+
+  return {
+    ...base,
+    id,
+    username,
+    isDefault: obj.isDefault === true,
+  };
+}
+
+export function normalizeAgentProfiles(
+  rawAgents: unknown,
+  fallbackConfig?: unknown
+): HermesAgentProfile[] {
+  const result: HermesAgentProfile[] = [];
+  const seenIds = new Set<string>();
+
+  if (Array.isArray(rawAgents)) {
+    for (let i = 0; i < rawAgents.length; i += 1) {
+      const profile = normalizeAgentProfile(rawAgents[i], i);
+      if (!profile || seenIds.has(profile.id)) continue;
+      seenIds.add(profile.id);
+      result.push(profile);
+    }
+  }
+
+  if (result.length === 0) {
+    const baseCfg = normalizeHermesConfig(fallbackConfig);
+    return [
+      {
+        ...baseCfg,
+        id: DEFAULT_HERMES_AGENT.id,
+        username: DEFAULT_HERMES_AGENT.username,
+        isDefault: true,
+      },
+    ];
+  }
+
+  let foundDefault = false;
+  const enforced = result.map((agent) => {
+    if (agent.isDefault && !foundDefault) {
+      foundDefault = true;
+      return agent;
+    }
+    return agent.isDefault ? { ...agent, isDefault: false } : agent;
+  });
+
+  if (!foundDefault) {
+    enforced[0] = { ...enforced[0], isDefault: true };
+  }
+
+  return enforced;
+}
+
 export function normalizeAgentSessions(raw: unknown): AgentChatSession[] {
   if (!Array.isArray(raw)) return [];
   const result: AgentChatSession[] = [];
@@ -156,6 +246,12 @@ export function normalizeAgentSessions(raw: unknown): AgentChatSession[] {
           typeof m.createdAt === "string"
             ? m.createdAt
             : new Date().toISOString(),
+        ...(typeof m.agentId === "string" && m.agentId
+          ? { agentId: m.agentId }
+          : {}),
+        ...(typeof m.agentUsername === "string" && m.agentUsername
+          ? { agentUsername: m.agentUsername }
+          : {}),
         ...(typeof m.runId === "string" ? { runId: m.runId } : {}),
         ...(typeof m.responseId === "string"
           ? { responseId: m.responseId }
@@ -193,6 +289,9 @@ export function normalizeAgentSessions(raw: unknown): AgentChatSession[] {
           ? s.updatedAt
           : new Date().toISOString(),
       messages,
+      ...(typeof s.agentId === "string" && s.agentId
+        ? { agentId: s.agentId }
+        : {}),
       ...(typeof s.lastResponseId === "string"
         ? { lastResponseId: s.lastResponseId }
         : {}),
@@ -213,7 +312,11 @@ export function buildHermesRequestUrlAndHeaders(
   sessionKey?: string
 ): { url: string; headers: Record<string, string> } {
   const cleanPath = path.startsWith("/") ? path : `/${path}`;
-  const baseUrl = normalizeBaseUrl(config.baseUrl);
+  const rawBaseUrl = normalizeBaseUrl(config.baseUrl);
+  const baseUrl =
+    rawBaseUrl.endsWith("/v1") && cleanPath.startsWith("/v1/")
+      ? rawBaseUrl.slice(0, -3)
+      : rawBaseUrl;
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };

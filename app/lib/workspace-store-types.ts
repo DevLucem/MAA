@@ -25,7 +25,9 @@ import {
   type RecurringRule,
 } from "./finance-utils";
 import {
+  DEFAULT_HERMES_AGENT,
   DEFAULT_HERMES_CONFIG,
+  normalizeAgentProfiles,
   normalizeAgentSessions,
   normalizeHermesConfig,
 } from "./hermes-client";
@@ -79,6 +81,7 @@ export function createEmptyWorkspaceState(
     },
     agent: {
       config: { ...DEFAULT_HERMES_CONFIG },
+      agents: [{ ...DEFAULT_HERMES_AGENT }],
       sessions: [],
     },
   };
@@ -284,8 +287,11 @@ export function normalizeServerWorkspaceState(
     obj.agent && typeof obj.agent === "object" && !Array.isArray(obj.agent)
       ? (obj.agent as Record<string, unknown>)
       : {};
+  const agentsList = normalizeAgentProfiles(agentObj.agents, agentObj.config);
+  const defaultAgent = agentsList.find((a) => a.isDefault) ?? agentsList[0];
   const agent: WorkspaceAgentExport = {
-    config: normalizeHermesConfig(agentObj.config),
+    config: normalizeHermesConfig(defaultAgent ?? agentObj.config),
+    agents: agentsList,
     sessions: normalizeAgentSessions(agentObj.sessions),
   };
 
@@ -317,7 +323,13 @@ export function isWorkspaceStateEmpty(state: ServerWorkspaceState): boolean {
     (s) => s.messages.length > 0
   );
   const cfg = state.agent.config;
+  const agents = state.agent.agents ?? [];
+  const hasMultipleAgents = agents.length > 1;
+  const hasCustomAgentName =
+    agents.length === 1 && agents[0].username !== DEFAULT_HERMES_AGENT.username;
   const hasCustomConfig =
+    hasMultipleAgents ||
+    hasCustomAgentName ||
     cfg.baseUrl !== DEFAULT_HERMES_CONFIG.baseUrl ||
     cfg.apiKey !== DEFAULT_HERMES_CONFIG.apiKey ||
     cfg.model !== DEFAULT_HERMES_CONFIG.model ||

@@ -75,6 +75,7 @@ export function SettingsDialog({
     settingsSection: activeSection,
     setSettingsSection: setActiveSection,
     config: agentConfig,
+    agents: agentProfiles,
     sessions: agentSessions,
     importAgent,
   } = useAgent();
@@ -258,6 +259,7 @@ export function SettingsDialog({
       todos: currentTodos,
       agent: {
         config: agentConfig,
+        agents: agentProfiles,
         sessions: agentSessions,
       },
       theme: themeMode,

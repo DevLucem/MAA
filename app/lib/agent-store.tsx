@@ -17,8 +17,12 @@ import {
   type AgentChatMessage,
   type AgentChatSession,
   type AgentToolStep,
+  DEFAULT_HERMES_AGENT,
   DEFAULT_HERMES_CONFIG,
   type HermesAgentConfig,
+  type HermesAgentProfile,
+  normalizeAgentProfile,
+  normalizeAgentProfiles,
   normalizeAgentSessions,
   normalizeHermesConfig,
   sendHermesTurn,
@@ -37,7 +41,8 @@ export type AgentWidgetMode = "closed" | "floating" | "sidebar";
 
 function buildInitialSession(
   title = "New Agent Session",
-  customKey?: string
+  customKey?: string,
+  agentId?: string
 ): AgentChatSession {
   const id = createId();
   const now = new Date().toISOString();
@@ -48,6 +53,7 @@ function buildInitialSession(
     createdAt: now,
     updatedAt: now,
     messages: [],
+    ...(agentId ? { agentId } : {}),
   };
 }
 
@@ -63,6 +69,20 @@ const FALLBACK_SESSION: AgentChatSession = {
 interface AgentContextValue {
   hydrated: boolean;
   hydratedRevision: number;
+  agents: HermesAgentProfile[];
+  defaultAgent: HermesAgentProfile;
+  activeAgent: HermesAgentProfile;
+  activeAgentId: string;
+  setActiveAgentId: (id: string) => void;
+  createAgent: (
+    partial?: Partial<Omit<HermesAgentProfile, "id">>
+  ) => HermesAgentProfile;
+  updateAgent: (
+    id: string,
+    patch: Partial<Omit<HermesAgentProfile, "id">>
+  ) => void;
+  deleteAgent: (id: string) => void;
+  setDefaultAgent: (id: string) => void;
   config: HermesAgentConfig;
   updateConfig: (patch: Partial<HermesAgentConfig>) => void;
   resetConfig: () => void;
@@ -79,7 +99,11 @@ interface AgentContextValue {
     updater: (session: AgentChatSession) => AgentChatSession
   ) => void;
   importAgent: (
-    data: { config: HermesAgentConfig; sessions: AgentChatSession[] },
+    data: {
+      config: HermesAgentConfig;
+      agents?: HermesAgentProfile[];
+      sessions: AgentChatSession[];
+    },
     mode: "merge" | "replace"
   ) => { sessionsCount: number; configUpdated: boolean };
   isStreaming: boolean;
@@ -128,9 +152,9 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
   const todayIso = useTodayIsoDate() ?? "";
 
   const [hydratedRevision, setHydratedRevision] = useState(0);
-  const [config, setConfig] = useState<HermesAgentConfig>(
-    DEFAULT_HERMES_CONFIG
-  );
+  const [agents, setAgents] = useState<HermesAgentProfile[]>([
+    DEFAULT_HERMES_AGENT,
+  ]);
   const [sessions, setSessions] = useState<AgentChatSession[]>([
     FALLBACK_SESSION,
   ]);
@@ -162,6 +186,12 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
     updateUiPrefs({ agentActiveSessionId: id });
   }, []);
 
+  const defaultAgent = useMemo(
+    () =>
+      agents.find((a) => a.isDefault) ?? agents[0] ?? DEFAULT_HERMES_AGENT,
+    [agents]
+  );
+
   const activeSessionId = useMemo(
     () =>
       uiPrefs.agentActiveSessionId &&
@@ -171,48 +201,216 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
     [sessions, uiPrefs.agentActiveSessionId]
   );
 
+  const activeSession = useMemo(
+    () =>
+      sessions.find((s) => s.id === activeSessionId) ??
+      sessions[0] ??
+      FALLBACK_SESSION,
+    [activeSessionId, sessions]
+  );
+
+  const activeAgentId = useMemo(() => {
+    if (
+      activeSession.agentId &&
+      agents.some((a) => a.id === activeSession.agentId)
+    ) {
+      return activeSession.agentId;
+    }
+    for (let i = activeSession.messages.length - 1; i >= 0; i--) {
+      const msgAgentId = activeSession.messages[i]?.agentId;
+      if (msgAgentId && agents.some((a) => a.id === msgAgentId)) {
+        return msgAgentId;
+      }
+    }
+    return defaultAgent.id;
+  }, [activeSession.agentId, activeSession.messages, agents, defaultAgent.id]);
+
+  const activeAgent = useMemo(
+    () => agents.find((a) => a.id === activeAgentId) ?? defaultAgent,
+    [activeAgentId, agents, defaultAgent]
+  );
+
+  const config: HermesAgentConfig = activeAgent;
+
+  const setActiveAgentId = useCallback(
+    (id: string) => {
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === activeSession.id
+            ? { ...s, agentId: id, updatedAt: new Date().toISOString() }
+            : s
+        )
+      );
+    },
+    [activeSession.id]
+  );
+
   useEffect(() => {
     if (!loaded || loadRevision === 0) return;
     if (lastAppliedRevisionRef.current === loadRevision) return;
     lastAppliedRevisionRef.current = loadRevision;
 
     const agentData = initialState.agent;
-    setConfig(agentData.config);
+    const loadedAgents = normalizeAgentProfiles(
+      agentData.agents,
+      agentData.config
+    );
+    const loadedDefault =
+      loadedAgents.find((a) => a.isDefault) ??
+      loadedAgents[0] ??
+      DEFAULT_HERMES_AGENT;
+
+    setAgents(loadedAgents);
     setSessions(
-      agentData.sessions.length > 0 ? agentData.sessions : [FALLBACK_SESSION]
+      agentData.sessions.length > 0
+        ? agentData.sessions.map((s) => {
+            if (s.agentId) return s;
+            for (let i = s.messages.length - 1; i >= 0; i--) {
+              const msgAgentId = s.messages[i]?.agentId;
+              if (msgAgentId) {
+                return { ...s, agentId: msgAgentId };
+              }
+            }
+            if (s.messages.length > 0) {
+              return { ...s, agentId: loadedDefault.id };
+            }
+            return s;
+          })
+        : [{ ...FALLBACK_SESSION, agentId: loadedDefault.id }]
     );
     setHydratedRevision(loadRevision);
   }, [initialState, loadRevision, loaded]);
 
-  const updateConfig = useCallback((patch: Partial<HermesAgentConfig>) => {
-    setConfig((prev) => normalizeHermesConfig({ ...prev, ...patch }));
+  const createAgent = useCallback(
+    (
+      partial?: Partial<Omit<HermesAgentProfile, "id">>
+    ): HermesAgentProfile => {
+      const id = createId();
+      const shouldBeDefault = partial?.isDefault === true;
+      const nextNum = agents.length + 1;
+      const created: HermesAgentProfile = {
+        ...DEFAULT_HERMES_CONFIG,
+        ...partial,
+        id,
+        username:
+          typeof partial?.username === "string" && partial.username.trim()
+            ? partial.username.trim()
+            : `Agent ${nextNum}`,
+        isDefault: shouldBeDefault,
+      };
+      setAgents((prev) => {
+        const list = shouldBeDefault
+          ? prev.map((a) => ({ ...a, isDefault: false }))
+          : prev;
+        return normalizeAgentProfiles([...list, created]);
+      });
+      return created;
+    },
+    [agents.length]
+  );
+
+  const updateAgent = useCallback(
+    (id: string, patch: Partial<Omit<HermesAgentProfile, "id">>) => {
+      setAgents((prev) => {
+        const makingDefault = patch.isDefault === true;
+        const mapped = prev.map((agent, idx) => {
+          if (agent.id !== id) {
+            return makingDefault ? { ...agent, isDefault: false } : agent;
+          }
+          const merged = {
+            ...agent,
+            ...patch,
+            username:
+              patch.username !== undefined
+                ? patch.username
+                : agent.username,
+          };
+          const normCfg = normalizeHermesConfig(merged);
+          return {
+            ...normCfg,
+            id: agent.id,
+            username:
+              typeof merged.username === "string" ? merged.username : `Agent ${idx + 1}`,
+            isDefault:
+              typeof merged.isDefault === "boolean"
+                ? merged.isDefault
+                : agent.isDefault,
+          };
+        });
+        let foundDefault = false;
+        const enforced = mapped.map((a) => {
+          if (a.isDefault && !foundDefault) {
+            foundDefault = true;
+            return a;
+          }
+          return a.isDefault ? { ...a, isDefault: false } : a;
+        });
+        if (!foundDefault && enforced.length > 0) {
+          enforced[0] = { ...enforced[0], isDefault: true };
+        }
+        return enforced;
+      });
+    },
+    []
+  );
+
+  const deleteAgent = useCallback((id: string) => {
+    setAgents((prev) => {
+      if (prev.length <= 1) return prev;
+      const remaining = prev.filter((a) => a.id !== id);
+      return normalizeAgentProfiles(remaining);
+    });
   }, []);
 
-  const resetConfig = useCallback(() => {
-    setConfig(DEFAULT_HERMES_CONFIG);
+  const setDefaultAgent = useCallback((id: string) => {
+    setAgents((prev) =>
+      prev.map((a) => ({
+        ...a,
+        isDefault: a.id === id,
+      }))
+    );
   }, []);
+
+  const updateConfig = useCallback(
+    (patch: Partial<HermesAgentConfig>) => {
+      updateAgent(activeAgent.id, patch);
+    },
+    [activeAgent.id, updateAgent]
+  );
+
+  const resetConfig = useCallback(() => {
+    updateAgent(activeAgent.id, {
+      ...DEFAULT_HERMES_CONFIG,
+      username: activeAgent.username,
+      isDefault: activeAgent.isDefault,
+    });
+  }, [activeAgent.id, activeAgent.isDefault, activeAgent.username, updateAgent]);
 
   const createSession = useCallback(
     (title?: string, customSessionKey?: string): AgentChatSession => {
       const created = buildInitialSession(
         title?.trim() || "New Agent Session",
-        customSessionKey
+        customSessionKey,
+        defaultAgent.id
       );
       setSessions((prev) => [created, ...prev]);
       setActiveSessionId(created.id);
       return created;
     },
-    [setActiveSessionId]
+    [defaultAgent.id, setActiveSessionId]
   );
 
-  const deleteSession = useCallback((id: string) => {
-    setSessions((prev) => {
-      const remaining = prev.filter((s) => s.id !== id);
-      return remaining.length > 0
-        ? remaining
-        : [buildInitialSession("General Assistant")];
-    });
-  }, []);
+  const deleteSession = useCallback(
+    (id: string) => {
+      setSessions((prev) => {
+        const remaining = prev.filter((s) => s.id !== id);
+        return remaining.length > 0
+          ? remaining
+          : [buildInitialSession("General Assistant", undefined, defaultAgent.id)];
+      });
+    },
+    [defaultAgent.id]
+  );
 
   const renameSession = useCallback((id: string, title: string) => {
     const clean = title.trim() || "Untitled Session";
@@ -253,19 +451,27 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
 
   const importAgent = useCallback(
     (
-      data: { config: HermesAgentConfig; sessions: AgentChatSession[] },
+      data: {
+        config: HermesAgentConfig;
+        agents?: HermesAgentProfile[];
+        sessions: AgentChatSession[];
+      },
       mode: "merge" | "replace"
     ): { sessionsCount: number; configUpdated: boolean } => {
       const normalizedSessions = normalizeAgentSessions(data.sessions);
 
       if (mode === "replace") {
-        const nextConfig = normalizeHermesConfig(data.config);
-        setConfig(nextConfig);
+        const nextAgents = normalizeAgentProfiles(data.agents, data.config);
+        setAgents(nextAgents);
+        const nextDefault =
+          nextAgents.find((a) => a.isDefault) ??
+          nextAgents[0] ??
+          DEFAULT_HERMES_AGENT;
 
         const nextSessions =
           normalizedSessions.length > 0
             ? normalizedSessions
-            : [buildInitialSession("General Assistant")];
+            : [buildInitialSession("General Assistant", undefined, nextDefault.id)];
         setSessions(nextSessions);
         setActiveSessionId(nextSessions[0].id);
 
@@ -273,6 +479,33 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
           sessionsCount: normalizedSessions.length,
           configUpdated: true,
         };
+      }
+
+      if (Array.isArray(data.agents) && data.agents.length > 0) {
+        const incomingAgents = data.agents
+          .map((item, idx) => normalizeAgentProfile(item, idx))
+          .filter((a): a is HermesAgentProfile => a !== null);
+        if (incomingAgents.length > 0) {
+          setAgents((prev) => {
+            const added: HermesAgentProfile[] = [];
+            for (const inc of incomingAgents) {
+              const isDuplicateDefault =
+                inc.username === DEFAULT_HERMES_AGENT.username &&
+                inc.baseUrl === DEFAULT_HERMES_CONFIG.baseUrl &&
+                inc.model === DEFAULT_HERMES_CONFIG.model &&
+                !inc.apiKey;
+              if (isDuplicateDefault) continue;
+              added.push({
+                ...inc,
+                id: createId(),
+                isDefault: false,
+              });
+            }
+            return added.length > 0
+              ? normalizeAgentProfiles([...prev, ...added])
+              : prev;
+          });
+        }
       }
 
       const meaningful = normalizedSessions.filter(
@@ -301,7 +534,7 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
       const nextSessions =
         base.length > 0 || remapped.length > 0
           ? [...base, ...remapped]
-          : [buildInitialSession("General Assistant")];
+          : [buildInitialSession("General Assistant", undefined, defaultAgent.id)];
 
       setSessions(nextSessions);
       if (!nextSessions.some((s) => s.id === activeSessionId)) {
@@ -313,15 +546,7 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
         configUpdated: false,
       };
     },
-    [activeSessionId, sessions, setActiveSessionId]
-  );
-
-  const activeSession = useMemo(
-    () =>
-      sessions.find((s) => s.id === activeSessionId) ??
-      sessions[0] ??
-      FALLBACK_SESSION,
-    [activeSessionId, sessions]
+    [activeSessionId, defaultAgent.id, sessions, setActiveSessionId]
   );
 
   const workspaceSummaryContext = useMemo(() => {
@@ -405,6 +630,8 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
         role: "assistant",
         content: "",
         createdAt: now,
+        agentId: activeAgent.id,
+        agentUsername: activeAgent.username.trim() || "Hermes",
         endpointUsed: config.endpointMode,
         status: "streaming",
         toolSteps: [],
@@ -417,6 +644,7 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
 
       updateSession(sessionId, (session) => ({
         ...session,
+        agentId: activeAgent.id,
         title: nextTitle,
         updatedAt: now,
         messages: [...session.messages, userMsg, assistantMsg],
@@ -599,6 +827,8 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [
+      activeAgent.id,
+      activeAgent.username,
       activeSession,
       appendOrUpdateAssistantMessage,
       config,
@@ -721,6 +951,15 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
     () => ({
       hydrated,
       hydratedRevision,
+      agents,
+      defaultAgent,
+      activeAgent,
+      activeAgentId,
+      setActiveAgentId,
+      createAgent,
+      updateAgent,
+      deleteAgent,
+      setDefaultAgent,
       config,
       updateConfig,
       resetConfig,
@@ -756,6 +995,15 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
     [
       hydrated,
       hydratedRevision,
+      agents,
+      defaultAgent,
+      activeAgent,
+      activeAgentId,
+      setActiveAgentId,
+      createAgent,
+      updateAgent,
+      deleteAgent,
+      setDefaultAgent,
       config,
       updateConfig,
       resetConfig,

@@ -11,6 +11,7 @@ import {
 } from "react";
 import { Icon } from "../../assets/icons";
 import { useDocs } from "../../lib/docs-store";
+import { useMoveToTrash } from "../../lib/use-move-to-trash";
 import {
   type Doc,
   type DocStats,
@@ -41,8 +42,8 @@ export function DocToolbarActions({
   onFlashLabel,
 }: DocToolbarActionsProps) {
   const router = useRouter();
-  const { createDoc, updateDoc, duplicateDoc, toggleFavorite, deleteDoc } =
-    useDocs();
+  const { createDoc, updateDoc, duplicateDoc, toggleFavorite } = useDocs();
+  const moveToTrash = useMoveToTrash();
 
   const shareTriggerId = useId();
   const sharePopoverId = useId();
@@ -310,8 +311,7 @@ export function DocToolbarActions({
             type="button"
             onClick={() => {
               closeMenu();
-              deleteDoc(activeDoc.id);
-              router.push("/docs");
+              moveToTrash(activeDoc.id);
             }}
             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm text-danger transition-colors hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-none"
           >

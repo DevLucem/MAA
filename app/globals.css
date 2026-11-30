@@ -181,6 +181,27 @@
   color: var(--success-foreground);
 }
 
+/* Vertically center text and native indicator inside fixed-height <select> controls */
+select.h-6 {
+  line-height: calc(var(--spacing) * 6 - 2px);
+}
+
+select.h-7 {
+  line-height: calc(var(--spacing) * 7 - 2px);
+}
+
+select.h-8 {
+  line-height: calc(var(--spacing) * 8 - 2px);
+}
+
+select.h-9 {
+  line-height: calc(var(--spacing) * 9 - 2px);
+}
+
+select.h-10 {
+  line-height: calc(var(--spacing) * 10 - 2px);
+}
+
 @layer components {
   .icon {
     display: inline-block;

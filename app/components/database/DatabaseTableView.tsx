@@ -13,6 +13,7 @@ import {
   type PropertyValue,
 } from "../../lib/database-types";
 import type { Doc } from "../../lib/docs-utils";
+import { PageItemMenu } from "../PageItemMenu";
 import { PropertyCellInput } from "./PropertyCellInput";
 
 interface DatabaseTableViewProps {
@@ -109,7 +110,7 @@ export function DatabaseTableView({
               </tr>
             ) : (
               rows.map((row) => (
-                <tr key={row.id} className="group hover:bg-surface/60">
+                <tr key={row.id} className="group group/peekitem hover:bg-surface/60">
                   {titleProp && (
                     <th
                       scope="row"
@@ -151,12 +152,18 @@ export function DatabaseTableView({
                             />
                           )}
                         </div>
-                        <Link
-                          href={`/docs/${row.id}`}
-                          className="shrink-0 rounded border border-border bg-surface px-1.5 py-0.5 text-[11px] font-medium text-muted opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-primary"
-                        >
-                          Open
-                        </Link>
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          <Link
+                            href={`/docs/${row.id}`}
+                            className="shrink-0 rounded border border-border bg-surface px-1.5 py-0.5 text-[11px] font-medium text-muted opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-primary"
+                          >
+                            Open
+                          </Link>
+                          <PageItemMenu
+                            docId={row.id}
+                            title={row.title.trim() || "Untitled"}
+                          />
+                        </div>
                       </div>
                     </th>
                   )}
