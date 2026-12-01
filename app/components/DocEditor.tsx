@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, usePathname, useRouter } from "next/navigation";
 import {
   type CSSProperties,
   useCallback,
@@ -20,6 +20,7 @@ import {
   type DocBlock,
   htmlToPlainText,
   resolveCoverBackground,
+  type RoutineConfig,
   type TodoEmbedConfig,
 } from "../lib/docs-utils";
 import {
@@ -35,7 +36,14 @@ import {
   projectDisplayName,
 } from "../lib/todos-utils";
 import { useDismissible } from "../lib/use-dismissible";
+import {
+  buildDocHref,
+  extractDocIdFromPathname,
+  extractEntityId,
+} from "../lib/entity-urls";
+import { useCanonicalUrl } from "../lib/use-canonical-url";
 import { IconPickerPopover } from "./IconPickerPopover";
+import { ItemIcon } from "./ItemIcon";
 import { PagePropertiesPanel } from "./PagePropertiesPanel";
 import { BlockActionMenu, type BlockMenuView } from "./editor/BlockActionMenu";
 import { EditableBlock } from "./editor/EditableBlock";
@@ -62,7 +70,10 @@ function getProseWidthClass(fullWidth?: boolean): string {
 
 export function DocEditor({ docId }: { docId?: string } = {}) {
   const params = useParams<{ id: string }>();
-  const id = docId ?? params?.id ?? "";
+  const pathname = usePathname();
+  const id = docId
+    ? extractEntityId(docId)
+    : (extractDocIdFromPathname(pathname) ?? extractEntityId(params?.id ?? ""));
   const router = useRouter();
   const {
     docs,
@@ -84,6 +95,8 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
   const { getAnyProject, sections: todoSections } = useTodos();
 
   const doc = getDoc(id);
+  const canonicalDocHref = doc ? buildDocHref(doc) : null;
+  useCanonicalUrl(doc?.id, canonicalDocHref, { disabled: Boolean(docId) });
 
   const titleRef = useRef<HTMLTextAreaElement>(null);
   const iconContainerRef = useRef<HTMLDivElement>(null);
@@ -115,12 +128,60 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
     selectedIndex: number;
   } | null>(null);
 
+  const lastFocusedUntitleDocIdRef = useRef<string | null>(null);
+  const activeDocId = doc?.id ?? null;
+
+  useEffect(() => {
+    if (!activeDocId) return;
+    const focusHashBlock = () => {
+      const hash = window.location.hash;
+      if (!hash.startsWith("#block-")) return;
+      const blockId = decodeURIComponent(hash.slice("#block-".length));
+      if (!blockId) return;
+      const escaped =
+        typeof CSS !== "undefined" && typeof CSS.escape === "function"
+          ? CSS.escape(blockId)
+          : blockId;
+      const targetEl = document.querySelector<HTMLElement>(
+        `[data-block-id="${escaped}"]`
+      );
+      if (!targetEl) return;
+      targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      targetEl.classList.remove("mention-target-flash");
+      void targetEl.offsetWidth;
+      targetEl.classList.add("mention-target-flash");
+      window.setTimeout(() => {
+        targetEl.classList.remove("mention-target-flash");
+      }, 2200);
+    };
+
+    const timer = window.setTimeout(focusHashBlock, 60);
+    window.addEventListener("hashchange", focusHashBlock);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("hashchange", focusHashBlock);
+    };
+  }, [activeDocId]);
+
   useEffect(() => {
     const el = titleRef.current;
     if (!el) return;
     el.style.height = "auto";
     el.style.height = `${el.scrollHeight}px`;
   }, [doc?.id, doc?.title, doc?.fullWidth]);
+
+  useEffect(() => {
+    if (!doc) return;
+    if (
+      !doc.title.trim() &&
+      lastFocusedUntitleDocIdRef.current !== doc.id
+    ) {
+      lastFocusedUntitleDocIdRef.current = doc.id;
+      requestAnimationFrame(() => {
+        titleRef.current?.focus();
+      });
+    }
+  }, [doc]);
 
   const announce = useCallback((message: string) => {
     setAnnouncement("");
@@ -217,7 +278,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
       blockRefs.current.set(blockId, el);
       if (pendingFocusIdRef.current === blockId) {
         pendingFocusIdRef.current = null;
-        requestAnimationFrame(() => placeCaretAtEnd(el));
+        placeCaretAtEnd(el);
       }
     } else {
       blockRefs.current.delete(blockId);
@@ -282,13 +343,17 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
     const map = new Map<string, number>();
     if (!doc) return map;
     const countList = (list: DocBlock[]) => {
-      let count = 0;
+      let count: number | null = null;
       for (const block of list) {
         if (block.type === "numbered") {
-          count += 1;
+          if (count === null) {
+            count = block.startNumber ?? 1;
+          } else {
+            count += 1;
+          }
           map.set(block.id, count);
         } else {
-          count = 0;
+          count = null;
         }
         if (block.type === "columns" && Array.isArray(block.columns)) {
           for (const col of block.columns) {
@@ -343,6 +408,24 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
     [doc, updateDoc]
   );
 
+  const handleUpdateRoutine = useCallback(
+    (blockId: string, routine: RoutineConfig, label?: string) => {
+      if (!doc) return;
+      updateDoc(doc.id, {
+        blocks: mapBlocksTree(doc.blocks, (b) =>
+          b.id === blockId
+            ? {
+                ...b,
+                routine,
+                ...(label !== undefined ? { content: label } : {}),
+              }
+            : b
+        ),
+      });
+    },
+    [doc, updateDoc]
+  );
+
   const handleIndentBlock = useCallback(
     (blockId: string, delta: 1 | -1) => {
       if (!doc) return;
@@ -378,7 +461,8 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
       type: BlockType,
       nextContent?: string,
       dbViewType?: DatabaseViewType,
-      commandId?: string
+      commandId?: string,
+      startNumber?: number
     ) => {
       if (!doc) return;
 
@@ -469,9 +553,10 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
       }
 
       if (type === "page-link") {
-        createDoc(doc.id, { replaceBlockId: blockId });
+        const child = createDoc(doc.id, { replaceBlockId: blockId });
         setSlashState(null);
         setBlockMenu(null);
+        router.push(buildDocHref(child));
         return;
       }
 
@@ -534,6 +619,24 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
         return;
       }
 
+      if (type === "routine") {
+        const updatedBlocks = mapBlocksTree(doc.blocks, (b) =>
+          b.id === blockId
+            ? {
+                id: b.id,
+                type: "routine",
+                content: "Routine",
+                routine: { items: [] },
+                ...(b.syncGroupId ? { syncGroupId: b.syncGroupId } : {}),
+              }
+            : b
+        );
+        updateDoc(doc.id, { blocks: updatedBlocks });
+        setSlashState(null);
+        setBlockMenu(null);
+        return;
+      }
+
       let focusTargetId = blockId;
       const updatedBlocks = mutateBlockListTree(
         doc.blocks,
@@ -556,6 +659,9 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
             ...(type === "todo"
               ? { checked: Boolean(b.checked) }
               : { checked: undefined }),
+            ...(type === "numbered" && startNumber && startNumber > 1
+              ? { startNumber }
+              : { startNumber: undefined }),
           };
 
           const copy = [...list];
@@ -573,11 +679,25 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
         }
       );
 
+      if (focusTargetId !== blockId) {
+        pendingFocusIdRef.current = focusTargetId;
+      }
       updateDoc(doc.id, { blocks: updatedBlocks });
-      bumpSync(blockId);
+      if (
+        focusTargetId !== blockId ||
+        nextContent === undefined ||
+        commandId !== undefined
+      ) {
+        bumpSync(blockId);
+      }
       setSlashState(null);
       setBlockMenu(null);
-      requestAnimationFrame(() => focusBlock(focusTargetId));
+      if (focusTargetId === blockId) {
+        const currentEl = blockRefs.current.get(blockId);
+        if (currentEl && document.activeElement !== currentEl) {
+          placeCaretAtEnd(currentEl);
+        }
+      }
     },
     [
       announce,
@@ -587,6 +707,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
       doc,
       focusBlock,
       insertSyncedBlock,
+      router,
       syncedClipboardId,
       updateDoc,
     ]
@@ -701,6 +822,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
           created.type !== "divider" &&
           created.type !== "database" &&
           created.type !== "todo-embed" &&
+          created.type !== "routine" &&
           created.type !== "columns"
         ) {
           pendingFocusIdRef.current = created.id;
@@ -866,6 +988,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
           candidate.type !== "divider" &&
           candidate.type !== "database" &&
           candidate.type !== "todo-embed" &&
+          candidate.type !== "routine" &&
           candidate.type !== "columns"
         ) {
           focusBlock(candidate.id);
@@ -1074,7 +1197,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
             type="button"
             onClick={() => {
               const created = createDoc();
-              router.push(`/docs/${created.id}`);
+              router.push(buildDocHref(created));
             }}
             className="primary inline-flex h-9 items-center gap-1.5 rounded-md px-3 text-sm font-medium"
           >
@@ -1103,7 +1226,8 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
     const isFullWidthEmbed =
       (block.type === "database" &&
         Boolean(block.databaseId && getDatabase(block.databaseId)?.fullWidth)) ||
-      (block.type === "todo-embed" && Boolean(block.todoEmbed?.fullWidth));
+      (block.type === "todo-embed" && Boolean(block.todoEmbed?.fullWidth)) ||
+      (block.type === "routine" && Boolean(block.routine?.fullWidth));
     const syncOccurrenceCount = block.syncGroupId
       ? findSyncGroupOccurrences(docs, block.syncGroupId).length
       : 0;
@@ -1127,7 +1251,17 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
         onChangeContent={handleChangeContent}
         onUpdateBookmark={handleUpdateBookmark}
         onUpdateTodoEmbed={handleUpdateTodoEmbed}
-        onConvertBlock={handleExecuteSlashOrConvert}
+        onUpdateRoutine={handleUpdateRoutine}
+        onConvertBlock={(targetId, type, content, startNumber) =>
+          handleExecuteSlashOrConvert(
+            targetId,
+            type,
+            content,
+            undefined,
+            undefined,
+            startNumber
+          )
+        }
         onIndentBlock={handleIndentBlock}
         onToggleTodo={handleToggleTodo}
         onInsertAfter={handleInsertAfter}
@@ -1135,7 +1269,22 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
         onNavigateBlock={handleNavigateBlock}
         onSlashQuery={handleSlashQuery}
         onSlashKeyDown={handleSlashKeyDown}
-        onNavigateInternal={(href) => router.push(href)}
+        onNavigateInternal={(href) => {
+          const parsed = new URL(href, window.location.origin);
+          if (
+            extractDocIdFromPathname(parsed.pathname) === doc.id &&
+            parsed.hash.startsWith("#block-")
+          ) {
+            window.history.replaceState(
+              null,
+              "",
+              `${window.location.pathname}${parsed.search}${parsed.hash}`
+            );
+            window.dispatchEvent(new HashChangeEvent("hashchange"));
+            return;
+          }
+          router.push(href);
+        }}
         onPasteSyncedBlock={(anchorId, syncId) =>
           handlePasteSynced(anchorId, syncId, "replace-if-empty")
         }
@@ -1259,7 +1408,12 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
                     coverBg ? "-mt-8 bg-canvas/85 shadow-sm backdrop-blur" : ""
                   }`}
                 >
-                  {doc.icon}
+                  <ItemIcon
+                    icon={doc.icon}
+                    imageClassName="size-12 rounded-lg"
+                    textClassName="leading-none"
+                    compactTextClassName="text-xl font-bold leading-none"
+                  />
                 </button>
               ) : (
                 <button
@@ -1332,6 +1486,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
                     b.type !== "divider" &&
                     b.type !== "database" &&
                     b.type !== "todo-embed" &&
+                    b.type !== "routine" &&
                     b.type !== "columns"
                 );
                 if (firstEditable) {
@@ -1519,6 +1674,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
                 created.type !== "divider" &&
                 created.type !== "database" &&
                 created.type !== "todo-embed" &&
+                created.type !== "routine" &&
                 created.type !== "columns"
               ) {
                 pendingFocusIdRef.current = created.id;

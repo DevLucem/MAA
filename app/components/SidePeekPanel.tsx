@@ -4,6 +4,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 import { Icon } from "../assets/icons";
 import { useDocs } from "../lib/docs-store";
+import { buildDocHref, isSameLogicalPathname } from "../lib/entity-urls";
 import { useSidePeek } from "../lib/side-peek-store";
 import { DocEditor } from "./DocEditor";
 
@@ -14,7 +15,7 @@ export function SidePeekPanel() {
   const { peek, closePeek } = useSidePeek();
   const { getDoc } = useDocs();
 
-  const visible = Boolean(peek && peek.pathname === pathname);
+  const visible = Boolean(peek && isSameLogicalPathname(peek.pathname, pathname));
   const docId = visible ? peek!.docId : null;
   const peekDoc = docId ? getDoc(docId) : undefined;
   const title = peekDoc?.title.trim() || "Untitled";
@@ -65,7 +66,7 @@ export function SidePeekPanel() {
           title="Open as full page"
           onClick={() => {
             closePeek();
-            router.push(`/docs/${docId}`);
+            router.push(buildDocHref(peekDoc));
           }}
           className="inline-flex size-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
         >

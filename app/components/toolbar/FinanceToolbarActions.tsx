@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { type CSSProperties, useId } from "react";
 import { Icon } from "../../assets/icons";
+import { buildFinanceAccountHref } from "../../lib/entity-urls";
 import { useFinance } from "../../lib/finance-store";
 import type { FinanceAccount } from "../../lib/finance-utils";
 import { useToolbarMenu } from "./useToolbarMenu";
@@ -110,7 +111,7 @@ export function FinanceToolbarActions({
             onClick={() => {
               const child = createAccount(account.id);
               closeMenu();
-              router.push(`/finance/${encodeURIComponent(child.id)}`);
+              router.push(buildFinanceAccountHref(child));
             }}
             className={menuItemClass}
           >
@@ -120,11 +121,16 @@ export function FinanceToolbarActions({
           <button
             type="button"
             onClick={() => {
+              const parentAccount = account.parentId
+                ? accounts.find((a) => a.id === account.parentId)
+                : undefined;
               closeMenu();
               moveAccountToTrash(account.id);
               router.push(
                 account.parentId
-                  ? `/finance/${encodeURIComponent(account.parentId)}`
+                  ? buildFinanceAccountHref(
+                      parentAccount ?? { id: account.parentId }
+                    )
                   : "/finance"
               );
             }}

@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Icon } from "../../assets/icons";
+import { ItemIcon } from "../ItemIcon";
 import { useDocs } from "../../lib/docs-store";
 import type { BlockType } from "../../lib/docs-utils";
 import { collectLinkableBlocks } from "../../lib/synced-blocks";
@@ -23,6 +24,7 @@ const BLOCK_TYPE_LABELS: Record<BlockType, string> = {
   columns: "Columns",
   bookmark: "Bookmark",
   "todo-embed": "Tasks embed",
+  routine: "Routine",
 };
 
 interface LinkBlockDialogProps {
@@ -204,9 +206,12 @@ export function LinkBlockDialog({
 
                     <span className="flex max-w-40 shrink-0 items-center gap-1 text-xs text-muted">
                       {item.docIcon ? (
-                        <span aria-hidden="true" className="shrink-0 text-xs">
-                          {item.docIcon}
-                        </span>
+                        <ItemIcon
+                          icon={item.docIcon}
+                          imageClassName="size-3.5 rounded-sm"
+                          textClassName="text-xs leading-none"
+                          compactTextClassName="text-[10px] font-semibold leading-none"
+                        />
                       ) : (
                         <Icon
                           name="document"

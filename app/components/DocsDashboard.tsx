@@ -6,7 +6,9 @@ import { useId, useMemo, useState } from "react";
 import { Icon } from "../assets/icons";
 import { useDocs } from "../lib/docs-store";
 import { getDocStats, getWorkspaceInsights } from "../lib/docs-utils";
+import { buildDocHref } from "../lib/entity-urls";
 import { useTodayIsoDate } from "../lib/use-client-date";
+import { ItemIcon } from "./ItemIcon";
 
 /** Docs overview dashboard with workspace insights, document list, and open tasks. */
 export function DocsDashboard() {
@@ -49,7 +51,7 @@ export function DocsDashboard() {
 
   const handleCreateDoc = () => {
     const created = createDoc();
-    router.push(`/docs/${created.id}`);
+    router.push(buildDocHref(created));
   };
 
   return (
@@ -178,15 +180,17 @@ export function DocsDashboard() {
                   >
                     <div className="min-w-0 flex-1">
                       <Link
-                        href={`/docs/${doc.id}`}
+                        href={buildDocHref(doc)}
                         className="inline-flex max-w-full items-center gap-2 text-sm font-semibold text-foreground hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
                       >
                         {doc.icon ? (
-                          <span
-                            aria-hidden="true"
-                            className="inline-flex size-4 shrink-0 items-center justify-center text-sm leading-none"
-                          >
-                            {doc.icon}
+                          <span className="inline-flex size-4 shrink-0 items-center justify-center text-sm leading-none">
+                            <ItemIcon
+                              icon={doc.icon}
+                              imageClassName="size-4 rounded-sm"
+                              textClassName="leading-none"
+                              compactTextClassName="text-[10px] font-semibold leading-none"
+                            />
                           </span>
                         ) : (
                           <Icon
@@ -304,7 +308,10 @@ export function DocsDashboard() {
                     <div className="min-w-0 flex-1">
                       <p className="text-sm text-foreground">{todo.text}</p>
                       <Link
-                        href={`/docs/${todo.docId}`}
+                        href={buildDocHref({
+                          id: todo.docId,
+                          title: todo.docTitle,
+                        })}
                         className="mt-0.5 inline-block text-xs text-muted hover:text-primary"
                       >
                         {todo.docTitle} →

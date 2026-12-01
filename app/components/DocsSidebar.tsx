@@ -17,6 +17,14 @@ import {
 } from "../lib/docs-storage";
 import { useDocs } from "../lib/docs-store";
 import { type Doc, getDocAncestors } from "../lib/docs-utils";
+import {
+  buildDatabaseHref,
+  buildDocHref,
+  extractDatabaseIdFromPathname,
+  extractDocIdFromPathname,
+  extractEntityId,
+  isSameLogicalPathname,
+} from "../lib/entity-urls";
 import { updateUiPrefs, useUiPrefs } from "../lib/ui-prefs";
 import { DocTreeNode } from "./sidebar/DocTreeNode";
 import { useSidebarDocDrag } from "./sidebar/useSidebarDocDrag";
@@ -89,10 +97,7 @@ export function DocsSidebar({ onNavigate }: { onNavigate?: () => void }) {
   const [announcement, setAnnouncement] = useState("");
 
   const isDashboard = pathname === "/docs";
-  const activeDbRouteId = pathname.startsWith("/docs/db/")
-    ? decodeURIComponent(pathname.slice("/docs/db/".length).split("/")[0] ?? "") ||
-      null
-    : null;
+  const activeDbRouteId = extractDatabaseIdFromPathname(pathname);
   const activeViewParam = searchParams.get("view");
 
   const announce = useCallback((message: string) => {
@@ -111,7 +116,9 @@ export function DocsSidebar({ onNavigate }: { onNavigate?: () => void }) {
         };
       });
       setUserClosedOnPath((prev) => {
-        if (prev.path !== pathname || !prev.ids.has(docId)) return prev;
+        if (!isSameLogicalPathname(prev.path, pathname) || !prev.ids.has(docId)) {
+          return prev;
+        }
         const nextIds = new Set(prev.ids);
         nextIds.delete(docId);
         return { path: pathname, ids: nextIds };
@@ -188,6 +195,7 @@ export function DocsSidebar({ onNavigate }: { onNavigate?: () => void }) {
   // Keep active doc or active database ancestor docs expanded unless manually closed on this route.
   const effectiveCollapsedIds = useMemo(() => {
     const autoOpen = new Set<string>();
+    const activeDocRouteId = extractDocIdFromPathname(pathname);
     if (activeDbRouteId) {
       const activeDb = databases.find((db) => db.id === activeDbRouteId);
       if (activeDb) {
@@ -195,9 +203,8 @@ export function DocsSidebar({ onNavigate }: { onNavigate?: () => void }) {
           autoOpen.add(ancestor.id);
         }
       }
-    } else if (pathname.startsWith("/docs/")) {
-      const activeId = pathname.slice("/docs/".length).split("/")[0];
-      const active = activeId ? docs.find((d) => d.id === activeId) : undefined;
+    } else if (activeDocRouteId) {
+      const active = docs.find((d) => d.id === activeDocRouteId);
       if (active) {
         for (const ancestor of getDocAncestors(docs, active.id)) {
           if (ancestor.id !== active.id) autoOpen.add(ancestor.id);
@@ -206,8 +213,9 @@ export function DocsSidebar({ onNavigate }: { onNavigate?: () => void }) {
     }
     if (autoOpen.size === 0) return collapsedIds;
 
-    const manuallyClosed =
-      userClosedOnPath.path === pathname ? userClosedOnPath.ids : null;
+    const manuallyClosed = isSameLogicalPathname(userClosedOnPath.path, pathname)
+      ? userClosedOnPath.ids
+      : null;
     const next = new Set(collapsedIds);
     let changed = false;
     for (const id of autoOpen) {
@@ -222,8 +230,9 @@ export function DocsSidebar({ onNavigate }: { onNavigate?: () => void }) {
   // Databases start collapsed by default and auto-expand to show views when opened.
   const effectiveExpandedDbIds = useMemo(() => {
     if (!activeDbRouteId) return expandedDbIds;
-    const manuallyClosed =
-      userClosedOnPath.path === pathname ? userClosedOnPath.ids : null;
+    const manuallyClosed = isSameLogicalPathname(userClosedOnPath.path, pathname)
+      ? userClosedOnPath.ids
+      : null;
     if (
       expandedDbIds.has(activeDbRouteId) ||
       manuallyClosed?.has(activeDbRouteId)
@@ -261,7 +270,7 @@ export function DocsSidebar({ onNavigate }: { onNavigate?: () => void }) {
       expandDoc(parentId);
     }
     onNavigate?.();
-    router.push(`/docs/${newDoc.id}`);
+    router.push(buildDocHref(newDoc));
   };
 
   const handleCreateDbRow = (databaseId: string) => {
@@ -269,7 +278,7 @@ export function DocsSidebar({ onNavigate }: { onNavigate?: () => void }) {
     if (!row) return;
     updateUiPrefs((prev) => ({ ...prev, docsSectionExpanded: true }));
     onNavigate?.();
-    router.push(`/docs/${row.id}`);
+    router.push(buildDocHref(row));
   };
 
   const handleDeleteDbView = (databaseId: string, viewId: string) => {
@@ -280,18 +289,18 @@ export function DocsSidebar({ onNavigate }: { onNavigate?: () => void }) {
     const remaining = db.views.filter((v) => v.id !== viewId);
     updateDatabase(db.id, { views: remaining });
     if (activeDbRouteId === db.id) {
+      const resolvedViewId = activeViewParam
+        ? extractEntityId(activeViewParam)
+        : null;
       const currentViewId =
-        activeViewParam && db.views.some((v) => v.id === activeViewParam)
-          ? activeViewParam
+        resolvedViewId && db.views.some((v) => v.id === resolvedViewId)
+          ? resolvedViewId
           : db.views[0]?.id;
       if (currentViewId === viewId) {
         const nextView =
           remaining[Math.min(idx, remaining.length - 1)] ?? remaining[0];
         if (nextView) {
-          router.replace(
-            `/docs/db/${encodeURIComponent(db.id)}?view=${encodeURIComponent(nextView.id)}`,
-            { scroll: false }
-          );
+          router.replace(buildDatabaseHref(db, nextView), { scroll: false });
         }
       }
     }
@@ -325,7 +334,9 @@ export function DocsSidebar({ onNavigate }: { onNavigate?: () => void }) {
       });
 
       setUserClosedOnPath((prev) => {
-        const nextIds = new Set(prev.path === pathname ? prev.ids : []);
+        const nextIds = new Set(
+          isSameLogicalPathname(prev.path, pathname) ? prev.ids : []
+        );
         for (const docId of docIds) nextIds.add(docId);
         for (const dbId of dbIds) nextIds.add(dbId);
         return { path: pathname, ids: nextIds };
@@ -342,7 +353,9 @@ export function DocsSidebar({ onNavigate }: { onNavigate?: () => void }) {
       };
     });
     setUserClosedOnPath((prev) => {
-      if (prev.path !== pathname || !prev.ids.has(id)) return prev;
+      if (!isSameLogicalPathname(prev.path, pathname) || !prev.ids.has(id)) {
+        return prev;
+      }
       const nextIds = new Set(prev.ids);
       nextIds.delete(id);
       return { path: pathname, ids: nextIds };
@@ -362,7 +375,9 @@ export function DocsSidebar({ onNavigate }: { onNavigate?: () => void }) {
       return { ...prev, docsExpandedDbIds: Array.from(next) };
     });
     setUserClosedOnPath((prev) => {
-      const nextIds = new Set(prev.path === pathname ? prev.ids : []);
+      const nextIds = new Set(
+        isSameLogicalPathname(prev.path, pathname) ? prev.ids : []
+      );
       if (!nextExpanded) {
         nextIds.add(dbId);
       } else {

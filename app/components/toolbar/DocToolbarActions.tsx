@@ -18,6 +18,7 @@ import {
   docToMarkdown,
   formatEditedTime,
 } from "../../lib/docs-utils";
+import { buildDocHref } from "../../lib/entity-urls";
 import {
   positionPopoverBelowEnd,
   showAnchoredPopover,
@@ -107,7 +108,9 @@ export function DocToolbarActions({
       const isOpen = toggleEvent.newState === "open";
       setShareOpen(isOpen);
       if (isOpen) {
-        setShareUrl(window.location.href);
+        setShareUrl(
+          `${window.location.origin}${buildDocHref(activeDoc)}${window.location.search}${window.location.hash}`
+        );
         if (!supportsAnchor) {
           positionPopoverBelowEnd(trigger, popover);
         }
@@ -121,7 +124,7 @@ export function DocToolbarActions({
       trigger.removeEventListener("click", onTriggerClick);
       popover.removeEventListener("toggle", onToggle);
     };
-  }, [activeDoc.id]);
+  }, [activeDoc]);
 
 
   return (
@@ -274,7 +277,7 @@ export function DocToolbarActions({
             onClick={() => {
               const child = createDoc(activeDoc.id);
               closeMenu();
-              router.push(`/docs/${child.id}`);
+              router.push(buildDocHref(child));
             }}
             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm text-foreground transition-colors hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-none"
           >
@@ -286,7 +289,7 @@ export function DocToolbarActions({
               const copy = duplicateDoc(activeDoc.id);
               closeMenu();
               if (copy) {
-                router.push(`/docs/${copy.id}`);
+                router.push(buildDocHref(copy));
               }
             }}
             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm text-foreground transition-colors hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-none"

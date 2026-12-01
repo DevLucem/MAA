@@ -1,6 +1,7 @@
 "use client";
 
 import { Icon } from "../../assets/icons";
+import { ItemIcon } from "../ItemIcon";
 import { useTodos } from "../../lib/todos-store";
 import { projectDisplayName } from "../../lib/todos-utils";
 
@@ -38,9 +39,12 @@ export function TodoTrashList({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
                   {project.icon ? (
-                    <span aria-hidden="true" className="text-sm leading-none">
-                      {project.icon}
-                    </span>
+                    <ItemIcon
+                      icon={project.icon}
+                      imageClassName="size-3.5 rounded-sm"
+                      textClassName="text-sm leading-none"
+                      compactTextClassName="text-[10px] font-semibold leading-none"
+                    />
                   ) : (
                     <span
                       aria-hidden="true"

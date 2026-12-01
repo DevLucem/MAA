@@ -9,6 +9,8 @@ import {
   plainDateToEpochDay,
 } from "./database-types";
 import { createId } from "./docs-utils";
+import { extractEntityId, formatSlugId } from "./entity-urls";
+import { sanitizeIconValue } from "./icon-utils";
 
 export const TODOS_STORAGE_KEY = "maa-todos-v1";
 
@@ -81,6 +83,8 @@ export interface TodoTask {
   labels: string[];
   completed: boolean;
   completedAt?: string;
+  /** YYYY-MM-DD when a recurring task was most recently completed and rolled forward. */
+  lastCompletedDate?: string;
   order: number;
   comments?: TodoComment[];
   createdAt: string;
@@ -232,21 +236,29 @@ const TODO_PROJECT_PATH_PREFIX = "/todos/project/";
 
 /** Builds an internal href for a Todo project or specific section deep link. */
 export function buildTodoProjectHref(
-  projectId: string,
-  sectionId?: string | null
+  projectOrId: string | { id: string; name?: string | null },
+  sectionOrId?: string | { id: string; name?: string | null } | null
 ): string {
-  const base = `${TODO_PROJECT_PATH_PREFIX}${encodeURIComponent(projectId)}`;
-  const cleanSection = sectionId?.trim();
+  const projectSeg =
+    typeof projectOrId === "string"
+      ? projectOrId
+      : formatSlugId(projectOrId.name, projectOrId.id, "untitled-project");
+  const base = `${TODO_PROJECT_PATH_PREFIX}${encodeURIComponent(projectSeg)}`;
+  if (!sectionOrId) return base;
+  const cleanSection =
+    typeof sectionOrId === "string"
+      ? sectionOrId.trim()
+      : formatSlugId(sectionOrId.name, sectionOrId.id, "section");
   return cleanSection ? `${base}?section=${encodeURIComponent(cleanSection)}` : base;
 }
 
 /** Builds a shareable URL for a Todo project or section using `origin` when available. */
 export function buildTodoProjectUrl(
-  projectId: string,
-  sectionId?: string | null,
+  projectOrId: string | { id: string; name?: string | null },
+  sectionOrId?: string | { id: string; name?: string | null } | null,
   origin?: string
 ): string {
-  const href = buildTodoProjectHref(projectId, sectionId);
+  const href = buildTodoProjectHref(projectOrId, sectionOrId);
   const cleanOrigin = origin?.trim().replace(/\/+$/, "");
   return cleanOrigin ? `${cleanOrigin}${href}` : href;
 }
@@ -289,24 +301,20 @@ export function parseTodoEmbedLink(
   const rawProjectId = segments[0];
   if (!rawProjectId) return null;
 
-  let projectId: string;
-  try {
-    projectId = decodeURIComponent(rawProjectId).trim();
-  } catch {
-    return null;
-  }
+  const projectId = extractEntityId(rawProjectId);
   if (!projectId) return null;
 
-  let sectionId = url.searchParams.get("section")?.trim() || undefined;
-  if (!sectionId && url.hash.length > 1) {
+  let rawSection = url.searchParams.get("section")?.trim() || undefined;
+  if (!rawSection && url.hash.length > 1) {
     try {
-      sectionId =
+      rawSection =
         new URLSearchParams(url.hash.slice(1)).get("section")?.trim() ||
         undefined;
     } catch {
-      sectionId = undefined;
+      rawSection = undefined;
     }
   }
+  const sectionId = rawSection ? extractEntityId(rawSection) || undefined : undefined;
 
   return {
     projectId,
@@ -516,8 +524,11 @@ export function formatRecurrenceLabel(rec: TodoRecurrence): string {
     return interval === 1 ? "Every day" : `Every ${interval} days`;
   }
   if (rec.frequency === "weekly") {
-    if (interval === 1 && rec.weekday !== undefined) {
-      return `Every ${FULL_WEEKDAYS[rec.weekday] ?? "week"}`;
+    if (rec.weekday !== undefined) {
+      const weekdayLabel = FULL_WEEKDAYS[rec.weekday] ?? "week";
+      return interval === 1
+        ? `Every ${weekdayLabel}`
+        : `Every ${interval} weeks on ${weekdayLabel}`;
     }
     return interval === 1 ? "Every week" : `Every ${interval} weeks`;
   }
@@ -527,42 +538,90 @@ export function formatRecurrenceLabel(rec: TodoRecurrence): string {
   return interval === 1 ? "Every year" : `Every ${interval} years`;
 }
 
-function stepRecurrenceOnce(iso: string, rec: TodoRecurrence): string {
+export function getDefaultDueDateForRecurrence(
+  rec: TodoRecurrence,
+  todayIso: string
+): string {
+  if (!todayIso) return "";
+  if (rec.frequency === "weekly" && rec.weekday !== undefined) {
+    const currentDow = getWeekdayFromIso(todayIso);
+    return currentDow === rec.weekday
+      ? todayIso
+      : nextOccurrenceOfWeekday(todayIso, rec.weekday);
+  }
+  if (rec.frequency === "weekdays") {
+    return nextWeekdayOnOrAfter(todayIso);
+  }
+  return todayIso;
+}
+
+function stepWeekdayOnce(iso: string): string {
+  let next = addDaysIso(iso, 1);
+  for (let i = 0; i < 7; i += 1) {
+    const dow = getWeekdayFromIso(next);
+    if (dow !== 0 && dow !== 6) return next;
+    next = addDaysIso(next, 1);
+  }
+  return next;
+}
+
+function stepRecurrenceByCount(
+  base: string,
+  rec: TodoRecurrence,
+  stepCount: number
+): string {
   const interval = Math.max(1, Math.floor(rec.interval) || 1);
   switch (rec.frequency) {
     case "daily":
-      return addDaysIso(iso, interval);
+      return addDaysIso(base, interval * stepCount);
+    case "weekly": {
+      if (rec.weekday !== undefined) {
+        const anchor =
+          getWeekdayFromIso(base) === rec.weekday
+            ? base
+            : addDaysIso(nextOccurrenceOfWeekday(base, rec.weekday), -7);
+        return addDaysIso(anchor, 7 * interval * stepCount);
+      }
+      return addDaysIso(base, 7 * interval * stepCount);
+    }
+    case "monthly":
+      return addMonthsIso(base, interval * stepCount);
+    case "yearly":
+      return addMonthsIso(base, 12 * interval * stepCount);
     case "weekdays": {
-      let next = addDaysIso(iso, 1);
-      for (let i = 0; i < 7; i += 1) {
-        const dow = getWeekdayFromIso(next);
-        if (dow !== 0 && dow !== 6) return next;
-        next = addDaysIso(next, 1);
+      let next = base;
+      for (let i = 0; i < stepCount; i += 1) {
+        next = stepWeekdayOnce(next);
       }
       return next;
     }
-    case "weekly":
-      return addDaysIso(iso, 7 * interval);
-    case "monthly":
-      return addMonthsIso(iso, interval);
-    case "yearly":
-      return addMonthsIso(iso, 12 * interval);
   }
 }
 
-/** Advances a recurring task's due date strictly past todayIso so overdue recurrences land in the future. */
+/** Advances a recurring task's due date strictly past todayIso so overdue recurrences land in the future without month-end drift. */
 export function computeNextRecurrenceDate(
   fromIso: string,
   rec: TodoRecurrence,
   todayIso: string
 ): string {
   const base = normalizePlainDateIso(fromIso) ?? todayIso;
-  let next = stepRecurrenceOnce(base, rec);
+  if (rec.frequency === "weekdays") {
+    let next = stepWeekdayOnce(base);
+    if (!todayIso) return next;
+    let guard = 0;
+    while (next <= todayIso && guard < 1000) {
+      next = stepWeekdayOnce(next);
+      guard += 1;
+    }
+    return next;
+  }
+
+  let stepCount = 1;
+  let next = stepRecurrenceByCount(base, rec, stepCount);
   if (!todayIso) return next;
-  let guard = 0;
-  while (next <= todayIso && guard < 1000) {
-    next = stepRecurrenceOnce(next, rec);
-    guard += 1;
+  while (next <= todayIso && stepCount < 1000) {
+    stepCount += 1;
+    next = stepRecurrenceByCount(base, rec, stepCount);
   }
   return next;
 }
@@ -614,6 +673,31 @@ const MONTH_MAP: Record<string, number> = {
   december: 12,
 };
 
+const RECURRENCE_WORD_NUMBERS: Record<string, number> = {
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+};
+
+function parseIntervalToken(raw: string): number | null {
+  const cleaned = raw.trim().toLowerCase();
+  const digitMatch = /^(\d+)(?:st|nd|rd|th)?$/.exec(cleaned);
+  if (digitMatch) {
+    const parsed = Number(digitMatch[1]);
+    if (!Number.isFinite(parsed) || parsed < 1) return null;
+    return Math.max(1, Math.min(365, Math.floor(parsed)));
+  }
+  return RECURRENCE_WORD_NUMBERS[cleaned] ?? null;
+}
+
 function nextOccurrenceOfWeekday(todayIso: string, targetDow: number): string {
   const currentDow = getWeekdayFromIso(todayIso);
   let delta = (targetDow - currentDow + 7) % 7;
@@ -631,40 +715,191 @@ function nextWeekdayOnOrAfter(iso: string): string {
   return iso;
 }
 
+export type ParsedQuickTodoTokenKind =
+  | "priority"
+  | "label"
+  | "project"
+  | "section"
+  | "recurrence"
+  | "dueDate"
+  | "dueTime";
+
+export interface ParsedQuickTodoToken {
+  kind: ParsedQuickTodoTokenKind;
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface DismissedTokenSpan {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export interface ParseTodoQuickInputOptions {
+  ignoredSpans?: ReadonlyArray<{ start: number; end: number }>;
+  sections?: TodoSection[];
+  currentProjectId?: string | null;
+}
+
+/** Returns true when two recurrence schedules are functionally identical. */
+export function areRecurrencesEqual(
+  a?: TodoRecurrence,
+  b?: TodoRecurrence
+): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    a.frequency === b.frequency &&
+    (Math.max(1, Math.floor(a.interval) || 1) ===
+      Math.max(1, Math.floor(b.interval) || 1)) &&
+    a.weekday === b.weekday
+  );
+}
+
 export interface ParsedQuickTodo {
   cleanedTitle: string;
+  tokens: ParsedQuickTodoToken[];
   priority?: TodoPriority;
   dueDate?: string;
+  dueDateInferred?: boolean;
   dueTime?: string;
   recurrence?: TodoRecurrence;
   labels: string[];
   projectId?: string | null;
   matchedProjectName?: string;
+  sectionId?: string | null;
+  matchedSectionName?: string;
 }
 
-/** Parses Todoist-style inline tokens (p1-p4, @label, #project, dates, times, and "every ..."). */
+/** Shifts or drops dismissed smart-parse spans after an inline text edit. */
+export function adjustDismissedSpans(
+  prevValue: string,
+  nextValue: string,
+  prevSpans: ReadonlyArray<DismissedTokenSpan>
+): DismissedTokenSpan[] {
+  if (prevSpans.length === 0 || !nextValue) return [];
+  if (prevValue === nextValue) return [...prevSpans];
+
+  const minLen = Math.min(prevValue.length, nextValue.length);
+  let prefixLen = 0;
+  while (prefixLen < minLen && prevValue[prefixLen] === nextValue[prefixLen]) {
+    prefixLen += 1;
+  }
+
+  let suffixLen = 0;
+  const maxSuffix = minLen - prefixLen;
+  while (
+    suffixLen < maxSuffix &&
+    prevValue[prevValue.length - 1 - suffixLen] ===
+      nextValue[nextValue.length - 1 - suffixLen]
+  ) {
+    suffixLen += 1;
+  }
+
+  const oldEditEnd = prevValue.length - suffixLen;
+  const delta = nextValue.length - prevValue.length;
+  const nextSpans: DismissedTokenSpan[] = [];
+
+  for (const span of prevSpans) {
+    let nextStart: number;
+    let nextEnd: number;
+    if (prefixLen >= span.end) {
+      nextStart = span.start;
+      nextEnd = span.end;
+    } else if (oldEditEnd <= span.start) {
+      nextStart = span.start + delta;
+      nextEnd = span.end + delta;
+    } else {
+      continue;
+    }
+
+    if (
+      nextStart < 0 ||
+      nextEnd > nextValue.length ||
+      nextValue.slice(nextStart, nextEnd) !== span.text
+    ) {
+      continue;
+    }
+
+    // Drop dismissal if typing directly extended the right edge into a longer word (e.g. "tom" -> "tomorrow").
+    if (
+      prefixLen === span.end &&
+      nextEnd < nextValue.length &&
+      /[a-zA-Z0-9_-]/.test(nextValue[nextEnd])
+    ) {
+      continue;
+    }
+
+    nextSpans.push({ start: nextStart, end: nextEnd, text: span.text });
+  }
+
+  return nextSpans;
+}
+
+/** Parses Todoist-style inline tokens (p1-p4, @label, #project, dates, times, and "every ...") with source span tracking. */
 export function parseTodoQuickInput(
   raw: string,
   todayIso: string,
-  projects: TodoProject[]
+  projects: TodoProject[],
+  options?: ParseTodoQuickInputOptions
 ): ParsedQuickTodo {
-  let text = raw;
+  let masked = raw.replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (match) =>
+    "\uE000".repeat(match.length)
+  );
+  if (options?.ignoredSpans) {
+    for (const span of options.ignoredSpans) {
+      const start = Math.max(0, Math.min(masked.length, span.start));
+      const end = Math.max(start, Math.min(masked.length, span.end));
+      if (end > start) {
+        masked =
+          masked.slice(0, start) +
+          "\uE002".repeat(end - start) +
+          masked.slice(end);
+      }
+    }
+  }
+
+  const tokens: ParsedQuickTodoToken[] = [];
   let priority: TodoPriority | undefined;
   let dueDate: string | undefined;
+  let dueDateInferred = false;
   let dueTime: string | undefined;
   let recurrence: TodoRecurrence | undefined;
   const labels: string[] = [];
   let projectId: string | null | undefined;
   let matchedProjectName: string | undefined;
+  let sectionId: string | null | undefined;
+  let matchedSectionName: string | undefined;
 
-  const consume = (pattern: RegExp, handler: (match: RegExpExecArray) => boolean) => {
+  const consume = (
+    kind: ParsedQuickTodoTokenKind,
+    pattern: RegExp,
+    handler: (match: RegExpExecArray) => boolean
+  ) => {
     const re = new RegExp(pattern.source, pattern.flags);
     let m: RegExpExecArray | null;
-    while ((m = re.exec(text)) !== null) {
+    while ((m = re.exec(masked)) !== null) {
       if (handler(m)) {
-        const before = text.slice(0, m.index);
-        const after = text.slice(m.index + m[0].length);
-        text = `${before} ${after}`;
+        const leadingWs = m[0].length - m[0].trimStart().length;
+        const start = m.index + leadingWs;
+        let end = m.index + m[0].length;
+        while (end > start && /\s/.test(raw[end - 1])) {
+          end -= 1;
+        }
+        if (end > start) {
+          tokens.push({
+            kind,
+            start,
+            end,
+            text: raw.slice(start, end),
+          });
+          masked =
+            masked.slice(0, start) +
+            " ".repeat(end - start) +
+            masked.slice(end);
+        }
         re.lastIndex = 0;
       } else {
         if (!re.global) break;
@@ -673,107 +908,258 @@ export function parseTodoQuickInput(
   };
 
   // 1. Priority p1..p4
-  consume(/(?:^|\s)p([1-4])(?=$|\s)/i, (m) => {
+  consume("priority", /(?:^|\s)p([1-4])(?=$|[\s,.;!?])/i, (m) => {
     priority = Number(m[1]) as TodoPriority;
     return true;
   });
 
   // 2. @labels
-  consume(/(?:^|\s)@([a-zA-Z0-9_-]+)(?=$|\s)/g, (m) => {
+  consume("label", /(?:^|\s)@([a-zA-Z0-9_-]+)(?=$|[\s,.;!?])/g, (m) => {
     const norm = normalizeLabelName(m[1]);
     if (norm && !labels.includes(norm)) labels.push(norm);
     return true;
   });
 
   // 3. #project (supports quoted #"Project Name" or #ProjectName)
-  consume(/(?:^|\s)#(?:"([^"]+)"|([^\s#]+))(?=$|\s)/g, (m) => {
-    const token = (m[1] ?? m[2] ?? "").trim();
-    if (!token) return false;
-    const lowered = token.toLowerCase();
-    if (lowered === "inbox") {
-      projectId = null;
-      matchedProjectName = "Inbox";
-      return true;
-    }
-    const slugged = lowered.replace(/[-_]+/g, " ");
-    const match = projects.find((p) => {
-      const pName = projectDisplayName(p).toLowerCase();
-      return (
-        pName === lowered ||
-        pName === slugged ||
-        pName.replace(/\s+/g, "") === lowered.replace(/\s+/g, "")
-      );
-    });
-    if (match) {
-      projectId = match.id;
-      matchedProjectName = projectDisplayName(match);
-      return true;
-    }
-    return false;
-  });
-
-  // 4. Recurrence ("every ...")
   consume(
-    /(?:^|\s)every\s+(weekday|workday|work\s+day|other\s+day|other\s+week|other\s+month|(\d+)\s+(days?|weeks?|months?|years?)|(day|daily|week|weekly|month|monthly|year|yearly)|(mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?))(?=$|\s)/i,
+    "project",
+    /(?:^|\s)#(?:"([^"]+)"|([^\s#,;!?]+))(?=$|[\s,;!?])/g,
     (m) => {
-      const full = m[1].toLowerCase().replace(/\s+/g, " ");
-      if (full === "weekday" || full === "workday" || full === "work day") {
-        recurrence = { frequency: "weekdays", interval: 1 };
+      const token = (m[1] ?? m[2] ?? "").trim();
+      if (!token) return false;
+      const lowered = token.toLowerCase();
+      if (lowered === "inbox") {
+        projectId = null;
+        matchedProjectName = "Inbox";
         return true;
       }
-      if (full === "other day") {
-        recurrence = { frequency: "daily", interval: 2 };
+      const slugged = lowered.replace(/[-_]+/g, " ");
+      const match = projects.find((p) => {
+        const pName = projectDisplayName(p).toLowerCase();
+        return (
+          pName === lowered ||
+          pName === slugged ||
+          pName.replace(/\s+/g, "") === lowered.replace(/\s+/g, "")
+        );
+      });
+      if (match) {
+        projectId = match.id;
+        matchedProjectName = projectDisplayName(match);
         return true;
-      }
-      if (full === "other week") {
-        recurrence = { frequency: "weekly", interval: 2 };
-        return true;
-      }
-      if (full === "other month") {
-        recurrence = { frequency: "monthly", interval: 2 };
-        return true;
-      }
-      if (m[2] && m[3]) {
-        const n = Math.max(1, Math.min(365, Number(m[2]) || 1));
-        const unit = m[3].toLowerCase();
-        if (unit.startsWith("day")) recurrence = { frequency: "daily", interval: n };
-        else if (unit.startsWith("week")) recurrence = { frequency: "weekly", interval: n };
-        else if (unit.startsWith("month")) recurrence = { frequency: "monthly", interval: n };
-        else if (unit.startsWith("year")) recurrence = { frequency: "yearly", interval: n };
-        return Boolean(recurrence);
-      }
-      if (m[4]) {
-        const unit = m[4].toLowerCase();
-        if (unit === "day" || unit === "daily") recurrence = { frequency: "daily", interval: 1 };
-        else if (unit === "week" || unit === "weekly") recurrence = { frequency: "weekly", interval: 1 };
-        else if (unit === "month" || unit === "monthly") recurrence = { frequency: "monthly", interval: 1 };
-        else if (unit === "year" || unit === "yearly") recurrence = { frequency: "yearly", interval: 1 };
-        return Boolean(recurrence);
-      }
-      if (m[5]) {
-        const dow = WEEKDAY_MAP[m[5].toLowerCase()];
-        if (dow !== undefined) {
-          recurrence = { frequency: "weekly", interval: 1, weekday: dow };
-          return true;
-        }
       }
       return false;
     }
   );
 
+  // 3b. /section (only matches sections belonging to target project, never at start of sentence)
+  const targetSectionProjectId =
+    projectId !== undefined ? projectId : (options?.currentProjectId ?? null);
+  if (targetSectionProjectId && options?.sections?.length) {
+    const projectSections = options.sections.filter(
+      (s) => s.projectId === targetSectionProjectId
+    );
+    if (projectSections.length > 0) {
+      consume(
+        "section",
+        /(?:^|\s)\/(?:"([^"]+)"|([^\s/,;!?]+))(?=$|[\s,;!?])/g,
+        (m) => {
+          const leadingWs = m[0].length - m[0].trimStart().length;
+          const slashIdx = m.index + leadingWs;
+          const before = raw.slice(0, slashIdx);
+          const lineBefore = before.slice(before.lastIndexOf("\n") + 1);
+          if (
+            lineBefore.trim().length === 0 ||
+            /[.!?]["')\]]*\s+$/.test(lineBefore)
+          ) {
+            return false;
+          }
+
+          const token = (m[1] ?? m[2] ?? "").trim();
+          if (!token) return false;
+          const lowered = token.toLowerCase();
+          const slugged = lowered.replace(/[-_]+/g, " ");
+          const match = projectSections.find((s) => {
+            const sName = s.name.toLowerCase();
+            return (
+              sName === lowered ||
+              sName === slugged ||
+              sName.replace(/\s+/g, "") === lowered.replace(/\s+/g, "")
+            );
+          });
+          if (match) {
+            sectionId = match.id;
+            matchedSectionName = match.name;
+            return true;
+          }
+          return false;
+        }
+      );
+    }
+  }
+
+  // 4. Recurrence ("every ...")
+  const NUM_PAT = "(?:\\d+(?:st|nd|rd|th)?|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)";
+  const DOW_PAT = "mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?";
+  const UNIT_PAT = "days?|daily|weeks?|wks?|weekly|months?|mos?|monthly|years?|yrs?|yearly";
+
+  consume(
+    "recurrence",
+    new RegExp(
+      `(?:^|\\s)every\\s+other\\s+(day|week|month|year|${DOW_PAT})(?=$|[\\s,.;!?])`,
+      "i"
+    ),
+    (m) => {
+      const target = m[1].toLowerCase();
+      if (target === "day") recurrence = { frequency: "daily", interval: 2 };
+      else if (target === "week") recurrence = { frequency: "weekly", interval: 2 };
+      else if (target === "month") recurrence = { frequency: "monthly", interval: 2 };
+      else if (target === "year") recurrence = { frequency: "yearly", interval: 2 };
+      else {
+        const dow = WEEKDAY_MAP[target];
+        if (dow !== undefined) {
+          recurrence = { frequency: "weekly", interval: 2, weekday: dow };
+        }
+      }
+      return Boolean(recurrence);
+    }
+  );
+
   if (!recurrence) {
-    consume(/(?:^|\s)(daily|weekly|monthly|yearly|annually)(?=$|\s)/i, (m) => {
-      const word = m[1].toLowerCase();
-      if (word === "daily") recurrence = { frequency: "daily", interval: 1 };
-      else if (word === "weekly") recurrence = { frequency: "weekly", interval: 1 };
-      else if (word === "monthly") recurrence = { frequency: "monthly", interval: 1 };
-      else recurrence = { frequency: "yearly", interval: 1 };
-      return true;
-    });
+    consume(
+      "recurrence",
+      /(?:^|\s)every\s+(weekday|workday|work\s+day)(?=$|[\s,.;!?])/i,
+      () => {
+        recurrence = { frequency: "weekdays", interval: 1 };
+        return true;
+      }
+    );
+  }
+
+  if (!recurrence) {
+    consume(
+      "recurrence",
+      new RegExp(
+        `(?:^|\\s)every\\s+(${NUM_PAT})\\s+(?:weeks?|wks?)\\s+(?:on\\s+)?(${DOW_PAT})(?=$|[\\s,.;!?])`,
+        "i"
+      ),
+      (m) => {
+        const n = parseIntervalToken(m[1]);
+        const dow = WEEKDAY_MAP[m[2].toLowerCase()];
+        if (!n || dow === undefined) return false;
+        recurrence = { frequency: "weekly", interval: n, weekday: dow };
+        return true;
+      }
+    );
+  }
+
+  if (!recurrence) {
+    consume(
+      "recurrence",
+      new RegExp(
+        `(?:^|\\s)every\\s+week\\s+on\\s+(${DOW_PAT})(?=$|[\\s,.;!?])`,
+        "i"
+      ),
+      (m) => {
+        const dow = WEEKDAY_MAP[m[1].toLowerCase()];
+        if (dow === undefined) return false;
+        recurrence = { frequency: "weekly", interval: 1, weekday: dow };
+        return true;
+      }
+    );
+  }
+
+  if (!recurrence) {
+    consume(
+      "recurrence",
+      new RegExp(
+        `(?:^|\\s)every\\s+(${NUM_PAT})\\s+(${DOW_PAT})s?(?=$|[\\s,.;!?])`,
+        "i"
+      ),
+      (m) => {
+        const n = parseIntervalToken(m[1]);
+        const dow = WEEKDAY_MAP[m[2].toLowerCase()];
+        if (!n || dow === undefined) return false;
+        recurrence = { frequency: "weekly", interval: n, weekday: dow };
+        return true;
+      }
+    );
+  }
+
+  if (!recurrence) {
+    consume(
+      "recurrence",
+      new RegExp(
+        `(?:^|\\s)every\\s+(${NUM_PAT})\\s+(${UNIT_PAT})(?=$|[\\s,.;!?])`,
+        "i"
+      ),
+      (m) => {
+        const n = parseIntervalToken(m[1]);
+        if (!n) return false;
+        const unit = m[2].toLowerCase();
+        if (unit.startsWith("day") || unit === "daily") {
+          recurrence = { frequency: "daily", interval: n };
+        } else if (unit.startsWith("wk") || unit.startsWith("week")) {
+          recurrence = { frequency: "weekly", interval: n };
+        } else if (unit.startsWith("mo")) {
+          recurrence = { frequency: "monthly", interval: n };
+        } else if (unit.startsWith("y")) {
+          recurrence = { frequency: "yearly", interval: n };
+        }
+        return Boolean(recurrence);
+      }
+    );
+  }
+
+  if (!recurrence) {
+    consume(
+      "recurrence",
+      new RegExp(
+        `(?:^|\\s)every\\s+(?:(day|daily|week|weekly|month|monthly|year|yearly)|(${DOW_PAT})s?)(?=$|[\\s,.;!?])`,
+        "i"
+      ),
+      (m) => {
+        if (m[1]) {
+          const unit = m[1].toLowerCase();
+          if (unit === "day" || unit === "daily") recurrence = { frequency: "daily", interval: 1 };
+          else if (unit === "week" || unit === "weekly") recurrence = { frequency: "weekly", interval: 1 };
+          else if (unit === "month" || unit === "monthly") recurrence = { frequency: "monthly", interval: 1 };
+          else if (unit === "year" || unit === "yearly") recurrence = { frequency: "yearly", interval: 1 };
+          return Boolean(recurrence);
+        }
+        if (m[2]) {
+          const dow = WEEKDAY_MAP[m[2].toLowerCase()];
+          if (dow !== undefined) {
+            recurrence = { frequency: "weekly", interval: 1, weekday: dow };
+            return true;
+          }
+        }
+        return false;
+      }
+    );
+  }
+
+  if (!recurrence) {
+    consume(
+      "recurrence",
+      /(?:^|\s)(daily|weekdays|weekly|biweekly|fortnightly|monthly|bimonthly|quarterly|yearly|annually)(?=$|[\s,.;!?])/i,
+      (m) => {
+        const word = m[1].toLowerCase();
+        if (word === "daily") recurrence = { frequency: "daily", interval: 1 };
+        else if (word === "weekdays") recurrence = { frequency: "weekdays", interval: 1 };
+        else if (word === "weekly") recurrence = { frequency: "weekly", interval: 1 };
+        else if (word === "biweekly" || word === "fortnightly") {
+          recurrence = { frequency: "weekly", interval: 2 };
+        } else if (word === "monthly") recurrence = { frequency: "monthly", interval: 1 };
+        else if (word === "bimonthly") recurrence = { frequency: "monthly", interval: 2 };
+        else if (word === "quarterly") recurrence = { frequency: "monthly", interval: 3 };
+        else recurrence = { frequency: "yearly", interval: 1 };
+        return true;
+      }
+    );
   }
 
   // 5. Explicit YYYY-MM-DD
-  consume(/(?:^|\s)(\d{4}-\d{2}-\d{2})(?=$|\s)/, (m) => {
+  consume("dueDate", /(?:^|\s)(\d{4}-\d{2}-\d{2})(?=$|[\s,.;!?])/, (m) => {
     const iso = normalizePlainDateIso(m[1]);
     if (!iso) return false;
     dueDate = iso;
@@ -782,31 +1168,35 @@ export function parseTodoQuickInput(
 
   // 6. Relative date keywords
   if (!dueDate && todayIso) {
-    consume(/(?:^|\s)(today|tod)(?=$|\s)/i, () => {
+    consume("dueDate", /(?:^|\s)(today|tod)(?=$|[\s,.;!?])/i, () => {
       dueDate = todayIso;
       return true;
     });
   }
   if (!dueDate && todayIso) {
-    consume(/(?:^|\s)(tomorrow|tom)(?=$|\s)/i, () => {
+    consume("dueDate", /(?:^|\s)(tomorrow|tom)(?=$|[\s,.;!?])/i, () => {
       dueDate = addDaysIso(todayIso, 1);
       return true;
     });
   }
   if (!dueDate && todayIso) {
-    consume(/(?:^|\s)(?:this\s+weekend|weekend)(?=$|\s)/i, () => {
-      dueDate = getNextWeekendIso(todayIso);
-      return true;
-    });
+    consume(
+      "dueDate",
+      /(?:^|\s)(?:this\s+weekend|weekend)(?=$|[\s,.;!?])/i,
+      () => {
+        dueDate = getNextWeekendIso(todayIso);
+        return true;
+      }
+    );
   }
   if (!dueDate && todayIso) {
-    consume(/(?:^|\s)next\s+week(?=$|\s)/i, () => {
+    consume("dueDate", /(?:^|\s)next\s+week(?=$|[\s,.;!?])/i, () => {
       dueDate = getNextWeekMondayIso(todayIso);
       return true;
     });
   }
   if (!dueDate && todayIso) {
-    consume(/(?:^|\s)in\s+(\d+)\s+days?(?=$|\s)/i, (m) => {
+    consume("dueDate", /(?:^|\s)in\s+(\d+)\s+days?(?=$|[\s,.;!?])/i, (m) => {
       const n = Math.max(0, Math.min(3650, Number(m[1]) || 0));
       dueDate = addDaysIso(todayIso, n);
       return true;
@@ -814,7 +1204,8 @@ export function parseTodoQuickInput(
   }
   if (!dueDate && todayIso) {
     consume(
-      /(?:^|\s)(?:next\s+)?(mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)(?=$|\s)/i,
+      "dueDate",
+      /(?:^|\s)(?:next\s+)?(mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)(?=$|[\s,.;!?])/i,
       (m) => {
         const dow = WEEKDAY_MAP[m[1].toLowerCase()];
         if (dow === undefined) return false;
@@ -827,7 +1218,8 @@ export function parseTodoQuickInput(
     const todayParts = parsePlainDate(todayIso);
     if (todayParts) {
       consume(
-        /(?:^|\s)(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?(?=$|\s)/i,
+        "dueDate",
+        /(?:^|\s)(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:st|nd|rd|th)?(?=$|[\s,.;!?])/i,
         (m) => {
           const month = MONTH_MAP[m[1].toLowerCase()];
           const day = Number(m[2]);
@@ -851,7 +1243,8 @@ export function parseTodoQuickInput(
     const todayParts = parsePlainDate(todayIso);
     if (todayParts) {
       consume(
-        /(?:^|\s)(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?=$|\s)/i,
+        "dueDate",
+        /(?:^|\s)(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?=$|[\s,.;!?])/i,
         (m) => {
           const day = Number(m[1]);
           const month = MONTH_MAP[m[2].toLowerCase()];
@@ -874,7 +1267,8 @@ export function parseTodoQuickInput(
 
   // 7. Wall-clock times: "at 3pm", "at 9:30am", "3:30pm", "at 14:30"
   consume(
-    /(?:^|\s)(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?=$|\s)/i,
+    "dueTime",
+    /(?:^|\s)(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?=$|[\s,.;!?])/i,
     (m) => {
       let hour = Number(m[1]);
       const minute = m[2] ? Number(m[2]) : 0;
@@ -887,42 +1281,55 @@ export function parseTodoQuickInput(
     }
   );
   if (!dueTime) {
-    consume(/(?:^|\s)at\s+(\d{1,2}):(\d{2})(?=$|\s)/i, (m) => {
-      const norm = normalizeDueTime(`${m[1]}:${m[2]}`);
-      if (!norm) return false;
-      dueTime = norm;
-      return true;
-    });
+    consume(
+      "dueTime",
+      /(?:^|\s)at\s+(\d{1,2}):(\d{2})(?=$|[\s,.;!?])/i,
+      (m) => {
+        const norm = normalizeDueTime(`${m[1]}:${m[2]}`);
+        if (!norm) return false;
+        dueTime = norm;
+        return true;
+      }
+    );
   }
 
   // Default date when recurrence or time is given without an explicit date
   if (!dueDate && recurrence && todayIso) {
-    if (recurrence.frequency === "weekly" && recurrence.weekday !== undefined) {
-      const currentDow = getWeekdayFromIso(todayIso);
-      dueDate =
-        currentDow === recurrence.weekday
-          ? todayIso
-          : nextOccurrenceOfWeekday(todayIso, recurrence.weekday);
-    } else if (recurrence.frequency === "weekdays") {
-      dueDate = nextWeekdayOnOrAfter(todayIso);
-    } else {
-      dueDate = todayIso;
-    }
+    dueDate = getDefaultDueDateForRecurrence(recurrence, todayIso) || todayIso;
+    dueDateInferred = true;
   } else if (!dueDate && dueTime && todayIso) {
     dueDate = todayIso;
+    dueDateInferred = true;
   }
 
-  const cleanedTitle = text.replace(/\s+/g, " ").trim();
+  tokens.sort((a, b) => a.start - b.start);
+
+  const titleParts: string[] = [];
+  let cursor = 0;
+  for (const token of tokens) {
+    if (token.start > cursor) {
+      titleParts.push(raw.slice(cursor, token.start));
+    }
+    cursor = Math.max(cursor, token.end);
+  }
+  if (cursor < raw.length) {
+    titleParts.push(raw.slice(cursor));
+  }
+  const cleanedTitle = titleParts.join(" ").replace(/\s+/g, " ").trim();
 
   return {
     cleanedTitle,
+    tokens,
     ...(priority ? { priority } : {}),
     ...(dueDate ? { dueDate } : {}),
+    ...(dueDateInferred ? { dueDateInferred: true } : {}),
     ...(dueTime ? { dueTime } : {}),
     ...(recurrence ? { recurrence } : {}),
     labels,
     ...(projectId !== undefined ? { projectId } : {}),
     ...(matchedProjectName ? { matchedProjectName } : {}),
+    ...(sectionId !== undefined ? { sectionId } : {}),
+    ...(matchedSectionName ? { matchedSectionName } : {}),
   };
 }
 
@@ -1071,8 +1478,9 @@ export function normalizeProject(raw: unknown): TodoProject | null {
         : new Date(0).toISOString(),
   };
 
-  if (typeof obj.icon === "string" && obj.icon.trim()) {
-    project.icon = obj.icon.trim();
+  const sanitizedIcon = sanitizeIconValue(obj.icon);
+  if (sanitizedIcon) {
+    project.icon = sanitizedIcon;
   }
   if (typeof obj.parentId === "string" && obj.parentId.trim()) {
     project.parentId = obj.parentId.trim();
@@ -1138,7 +1546,7 @@ export function normalizeLabel(raw: unknown): TodoLabel | null {
   return label;
 }
 
-function normalizeRecurrence(raw: unknown): TodoRecurrence | undefined {
+export function normalizeRecurrence(raw: unknown): TodoRecurrence | undefined {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const obj = raw as Record<string, unknown>;
   const freq = obj.frequency;
@@ -1259,6 +1667,10 @@ export function normalizeTask(raw: unknown): TodoTask | null {
   if (recurrence) task.recurrence = recurrence;
   if (task.completed && typeof obj.completedAt === "string" && obj.completedAt) {
     task.completedAt = obj.completedAt;
+  }
+  const lastCompletedDate = normalizePlainDateIso(obj.lastCompletedDate);
+  if (lastCompletedDate) {
+    task.lastCompletedDate = lastCompletedDate;
   }
   if (comments && comments.length > 0) task.comments = comments;
 

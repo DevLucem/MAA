@@ -3,6 +3,8 @@
 import { useMemo } from "react";
 import { Icon } from "../../assets/icons";
 import { useFinance } from "../../lib/finance-store";
+import { stripMarkdownLinks } from "../../lib/inline-links";
+import { RichLinkText } from "../RichLinkText";
 import {
   accountDisplayName,
   describeSchedule,
@@ -67,18 +69,23 @@ export function RecurringPanel({
               : next
                 ? `Next ${formatDateTime(next.toISOString())}`
                 : "Ended";
+          const plainName = stripMarkdownLinks(rule.name) || "Untitled";
           return (
             <li key={rule.id}>
-              <button
-                type="button"
-                onClick={() => openTransactionDialog({ mode: "edit-rule", rule })}
-                className={`flex w-full items-start justify-between gap-3 rounded-lg border border-border bg-canvas p-3 text-start transition-colors hover:bg-secondary/70 focus-visible:outline-2 focus-visible:outline-primary ${
+              <div
+                className={`relative flex w-full items-start justify-between gap-3 rounded-lg border border-border bg-canvas p-3 text-start transition-colors hover:bg-secondary/70 ${
                   rule.paused || !next ? "opacity-70" : ""
                 }`}
               >
-                <span className="min-w-0">
+                <button
+                  type="button"
+                  aria-label={`Edit recurring transaction ${plainName}`}
+                  onClick={() => openTransactionDialog({ mode: "edit-rule", rule })}
+                  className="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:outline-primary"
+                />
+                <span className="pointer-events-none relative min-w-0">
                   <span className="block truncate text-sm font-medium text-foreground">
-                    {rule.name || "Untitled"}
+                    {rule.name ? <RichLinkText text={rule.name} /> : "Untitled"}
                   </span>
                   <span className="mt-0.5 block text-[11px] text-muted">
                     {describeSchedule(rule)} · {rule.autoAdd ? "Auto" : "Confirm"} · {status}
@@ -98,13 +105,13 @@ export function RecurringPanel({
                   )}
                 </span>
                 <span
-                  className={`shrink-0 text-sm font-semibold tabular-nums ${
+                  className={`pointer-events-none relative shrink-0 text-sm font-semibold tabular-nums ${
                     net > 0 ? "text-success" : net < 0 ? "text-danger" : "text-foreground"
                   }`}
                 >
                   {formatMoney(net, rule.currency, { signed: true })}
                 </span>
-              </button>
+              </div>
             </li>
           );
         })}

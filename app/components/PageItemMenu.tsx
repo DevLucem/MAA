@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { type CSSProperties, useId } from "react";
 import { Icon } from "../assets/icons";
+import { buildDocHref } from "../lib/entity-urls";
 import { useSidePeek } from "../lib/side-peek-store";
 import { useMoveToTrash } from "../lib/use-move-to-trash";
 import { useToolbarMenu } from "./toolbar/useToolbarMenu";
@@ -87,7 +88,7 @@ export function PageItemMenu({ docId, title, className = "" }: PageItemMenuProps
             type="button"
             onClick={() => {
               closeMenu();
-              router.push(`/docs/${docId}`);
+              router.push(buildDocHref({ id: docId, title }));
             }}
             className={`${ITEM_CLASS} text-foreground`}
           >

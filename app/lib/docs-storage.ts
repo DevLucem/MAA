@@ -1,6 +1,7 @@
 import type { InlineDatabase, PropertyValue } from "./database-types";
 import {
   type BlockType,
+  cloneRoutineConfig,
   createId,
   type Doc,
   type DocBlock,
@@ -8,11 +9,15 @@ import {
   isSafeHref,
   type MoveDocTarget,
   resolveCoverBackground,
+  type RoutineConfig,
+  type RoutineItem,
+  type RoutineScheduleRecurrence,
   sanitizeInlineHtml,
   type TodoEmbedConfig,
   type TodoEmbedLayout,
   type TodoEmbedRange,
 } from "./docs-utils";
+import { sanitizeIconValue } from "./icon-utils";
 
 export const STORAGE_KEY = "maa-docs-v1";
 export const DATABASES_STORAGE_KEY = "maa-databases-v1";
@@ -34,6 +39,7 @@ const VALID_BLOCK_TYPES = new Set<BlockType>([
   "columns",
   "bookmark",
   "todo-embed",
+  "routine",
 ]);
 
 const VALID_TODO_EMBED_RANGES = new Set<TodoEmbedRange>([
@@ -62,6 +68,154 @@ function normalizeTodoEmbed(raw: unknown): TodoEmbedConfig | undefined {
   }
   if (VALID_TODO_EMBED_LAYOUTS.has(obj.layout as TodoEmbedLayout)) {
     cfg.layout = obj.layout as TodoEmbedLayout;
+  }
+  if (obj.fullWidth === true) {
+    cfg.fullWidth = true;
+  }
+  return cfg;
+}
+
+const VALID_ROUTINE_FREQS = new Set<RoutineScheduleRecurrence["frequency"]>([
+  "daily",
+  "weekdays",
+  "weekly",
+  "monthly",
+  "yearly",
+]);
+
+function normalizeRoutineItem(raw: unknown): RoutineItem | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.kind === "task") {
+    const taskId = typeof obj.taskId === "string" ? obj.taskId.trim() : "";
+    return taskId ? { kind: "task", taskId } : null;
+  }
+  if (obj.kind === "project") {
+    const projectId =
+      typeof obj.projectId === "string" ? obj.projectId.trim() : "";
+    return projectId ? { kind: "project", projectId } : null;
+  }
+  if (obj.kind === "section") {
+    const projectId =
+      typeof obj.projectId === "string" ? obj.projectId.trim() : "";
+    const sectionId =
+      typeof obj.sectionId === "string" ? obj.sectionId.trim() : "";
+    return projectId && sectionId
+      ? { kind: "section", projectId, sectionId }
+      : null;
+  }
+  return null;
+}
+
+function normalizeRoutineConfig(raw: unknown): RoutineConfig | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+  const seen = new Set<string>();
+  const items: RoutineItem[] = [];
+  for (const entry of rawItems) {
+    const norm = normalizeRoutineItem(entry);
+    if (!norm) continue;
+    const key =
+      norm.kind === "task"
+        ? `task:${norm.taskId}`
+        : norm.kind === "project"
+          ? `project:${norm.projectId}`
+          : `section:${norm.projectId}:${norm.sectionId}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      items.push(norm);
+    }
+  }
+
+  const cfg: RoutineConfig = { items };
+
+  if (
+    typeof obj.dueDate === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(obj.dueDate.trim())
+  ) {
+    cfg.dueDate = obj.dueDate.trim();
+  }
+  if (
+    cfg.dueDate &&
+    typeof obj.dueTime === "string" &&
+    /^\d{2}:\d{2}$/.test(obj.dueTime.trim())
+  ) {
+    cfg.dueTime = obj.dueTime.trim();
+  }
+  if (
+    obj.recurrence &&
+    typeof obj.recurrence === "object" &&
+    !Array.isArray(obj.recurrence)
+  ) {
+    const rec = obj.recurrence as Record<string, unknown>;
+    const freq = rec.frequency as RoutineScheduleRecurrence["frequency"];
+    if (VALID_ROUTINE_FREQS.has(freq)) {
+      const interval =
+        typeof rec.interval === "number" && Number.isFinite(rec.interval)
+          ? Math.min(365, Math.max(1, Math.floor(rec.interval)))
+          : 1;
+      const normalizedRec: RoutineScheduleRecurrence = {
+        frequency: freq,
+        interval: freq === "weekdays" ? 1 : interval,
+      };
+      if (
+        freq === "weekly" &&
+        typeof rec.weekday === "number" &&
+        Number.isInteger(rec.weekday) &&
+        rec.weekday >= 0 &&
+        rec.weekday <= 6
+      ) {
+        normalizedRec.weekday = rec.weekday;
+      }
+      cfg.recurrence = normalizedRec;
+    }
+  }
+  if (Array.isArray(obj.removedTaskIds)) {
+    const removed = Array.from(
+      new Set(
+        obj.removedTaskIds
+          .filter((id): id is string => typeof id === "string")
+          .map((id) => id.trim())
+          .filter(Boolean)
+      )
+    );
+    if (removed.length > 0) cfg.removedTaskIds = removed;
+  }
+  if (
+    obj.completedOccurrences &&
+    typeof obj.completedOccurrences === "object" &&
+    !Array.isArray(obj.completedOccurrences)
+  ) {
+    const occ: Record<string, string> = {};
+    for (const [k, v] of Object.entries(
+      obj.completedOccurrences as Record<string, unknown>
+    )) {
+      if (
+        k.trim() &&
+        typeof v === "string" &&
+        /^\d{4}-\d{2}-\d{2}$/.test(v.trim())
+      ) {
+        occ[k.trim()] = v.trim();
+      }
+    }
+    if (Object.keys(occ).length > 0) cfg.completedOccurrences = occ;
+  }
+  if (
+    typeof obj.completedCountInCycle === "number" &&
+    Number.isFinite(obj.completedCountInCycle) &&
+    obj.completedCountInCycle > 0
+  ) {
+    cfg.completedCountInCycle = Math.floor(obj.completedCountInCycle);
+  }
+  if (
+    typeof obj.lastCompletedDate === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(obj.lastCompletedDate.trim())
+  ) {
+    cfg.lastCompletedDate = obj.lastCompletedDate.trim();
+  }
+  if (typeof obj.completedAt === "string" && obj.completedAt.trim()) {
+    cfg.completedAt = obj.completedAt.trim();
   }
   if (obj.fullWidth === true) {
     cfg.fullWidth = true;
@@ -99,6 +253,14 @@ export function normalizeBlock(
   if (type === "todo") {
     normalized.checked = Boolean(b.checked);
   }
+  if (
+    type === "numbered" &&
+    typeof b.startNumber === "number" &&
+    Number.isFinite(b.startNumber) &&
+    b.startNumber > 1
+  ) {
+    normalized.startNumber = Math.floor(b.startNumber);
+  }
   if (typeof b.indent === "number" && b.indent > 0) {
     normalized.indent = Math.min(3, Math.floor(b.indent));
   }
@@ -125,6 +287,10 @@ export function normalizeBlock(
     if (todoEmbed) {
       normalized.todoEmbed = todoEmbed;
     }
+  }
+  if (type === "routine") {
+    const routine = normalizeRoutineConfig(b.routine);
+    normalized.routine = routine ?? { items: [] };
   }
   if (type === "columns" && Array.isArray(b.columns)) {
     normalized.columns = b.columns.map((col) =>
@@ -189,6 +355,7 @@ export function normalizeDoc(
     .filter((b): b is DocBlock => b !== null);
 
   const normalizedProps = normalizeProperties(item.properties);
+  const docIcon = sanitizeIconValue(item.icon);
   const coverStr =
     typeof item.cover === "string" && resolveCoverBackground(item.cover)
       ? item.cover
@@ -217,7 +384,7 @@ export function normalizeDoc(
       : {}),
     ...(normalizedProps ? { properties: normalizedProps } : {}),
     ...(item.favorite ? { favorite: true } : {}),
-    ...(typeof item.icon === "string" && item.icon ? { icon: item.icon } : {}),
+    ...(docIcon ? { icon: docIcon } : {}),
     ...(coverStr ? { cover: coverStr } : {}),
     ...(item.fullWidth ? { fullWidth: true } : {}),
     ...(typeof item.trashedAt === "string" && item.trashedAt
@@ -238,10 +405,11 @@ export function normalizeDatabase(raw: unknown): InlineDatabase | null {
   ) {
     return null;
   }
+  const dbIcon = sanitizeIconValue(db.icon);
   return {
     id: db.id,
     title: typeof db.title === "string" ? db.title : "Database",
-    ...(typeof db.icon === "string" && db.icon ? { icon: db.icon } : {}),
+    ...(dbIcon ? { icon: dbIcon } : {}),
     ...(typeof db.description === "string" && db.description
       ? { description: db.description }
       : {}),
@@ -799,6 +967,7 @@ export function duplicateBlocksWithFreshIds(blocks: DocBlock[]): DocBlock[] {
       ...block,
       id: createId(),
       ...(block.todoEmbed ? { todoEmbed: { ...block.todoEmbed } } : {}),
+      ...(block.routine ? { routine: cloneRoutineConfig(block.routine) } : {}),
     };
     delete nextBlock.syncGroupId;
     if (block.columns) {

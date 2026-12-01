@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { Icon } from "../../assets/icons";
+import { ItemIcon } from "../ItemIcon";
 import { PageItemMenu } from "../PageItemMenu";
 import {
   type DatabaseView,
@@ -16,6 +17,7 @@ import {
   type PropertyValue,
 } from "../../lib/database-types";
 import type { Doc } from "../../lib/docs-utils";
+import { buildDocHref } from "../../lib/entity-urls";
 
 interface DatabaseBoardViewProps {
   db: InlineDatabase;
@@ -185,13 +187,16 @@ export function DatabaseBoardView({
                 >
                   <div className="flex items-start gap-1">
                     <Link
-                      href={`/docs/${row.id}`}
+                      href={buildDocHref(row)}
                       className="flex min-w-0 flex-1 items-start gap-1.5 text-sm font-medium text-foreground hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
                     >
                       {row.icon ? (
-                        <span aria-hidden="true" className="shrink-0">
-                          {row.icon}
-                        </span>
+                        <ItemIcon
+                          icon={row.icon}
+                          imageClassName="size-3.5 rounded-sm"
+                          textClassName="leading-none"
+                          compactTextClassName="text-[10px] font-semibold leading-none"
+                        />
                       ) : (
                         <Icon
                           name="document"

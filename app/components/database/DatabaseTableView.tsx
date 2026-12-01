@@ -13,7 +13,9 @@ import {
   type PropertyValue,
 } from "../../lib/database-types";
 import type { Doc } from "../../lib/docs-utils";
+import { buildDocHref } from "../../lib/entity-urls";
 import { PageItemMenu } from "../PageItemMenu";
+import { ItemIcon } from "../ItemIcon";
 import { PropertyCellInput } from "./PropertyCellInput";
 
 interface DatabaseTableViewProps {
@@ -119,9 +121,12 @@ export function DatabaseTableView({
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 flex-1 items-center gap-1.5">
                           {row.icon ? (
-                            <span aria-hidden="true" className="shrink-0">
-                              {row.icon}
-                            </span>
+                            <ItemIcon
+                              icon={row.icon}
+                              imageClassName="size-3.5 rounded-sm"
+                              textClassName="leading-none"
+                              compactTextClassName="text-[10px] font-semibold leading-none"
+                            />
                           ) : (
                             <Icon
                               name="document"
@@ -130,7 +135,7 @@ export function DatabaseTableView({
                           )}
                           {db.locked ? (
                             <Link
-                              href={`/docs/${row.id}`}
+                              href={buildDocHref(row)}
                               className="truncate text-sm font-medium text-foreground hover:text-primary hover:underline"
                             >
                               {row.title.trim() || "Untitled"}
@@ -154,7 +159,7 @@ export function DatabaseTableView({
                         </div>
                         <div className="flex shrink-0 items-center gap-0.5">
                           <Link
-                            href={`/docs/${row.id}`}
+                            href={buildDocHref(row)}
                             className="shrink-0 rounded border border-border bg-surface px-1.5 py-0.5 text-[11px] font-medium text-muted opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-primary"
                           >
                             Open

@@ -7,8 +7,13 @@ export function placeCaretAtEnd(el: HTMLElement) {
   const selection = window.getSelection();
   if (!selection) return;
   const range = document.createRange();
-  range.selectNodeContents(el);
-  range.collapse(false);
+  if (el.childNodes.length === 0) {
+    range.setStart(el, 0);
+    range.collapse(true);
+  } else {
+    range.selectNodeContents(el);
+    range.collapse(false);
+  }
   selection.removeAllRanges();
   selection.addRange(range);
 }

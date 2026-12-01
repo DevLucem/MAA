@@ -1,19 +1,35 @@
 "use client";
 
-import { useParams, useRouter } from "next/navigation";
+import {
+  useParams,
+  usePathname,
+  useRouter,
+  useSearchParams,
+} from "next/navigation";
 import { useId, useMemo, useRef, useState } from "react";
 import { Icon } from "../assets/icons";
+import {
+  buildFinanceAccountHref,
+  extractEntityId,
+  extractFinanceAccountIdFromPathname,
+} from "../lib/entity-urls";
 import { useFinance } from "../lib/finance-store";
 import { buildAccountTree, collectAccountSubtree } from "../lib/finance-utils";
+import { useCanonicalUrl } from "../lib/use-canonical-url";
 import { useDismissible } from "../lib/use-dismissible";
 import { AccountBreakdown } from "./finance/AccountBreakdown";
 import { FinanceLedger } from "./finance/FinanceLedger";
 import { IconPickerPopover } from "./IconPickerPopover";
+import { ItemIcon } from "./ItemIcon";
 
 /** Single account page: editable name/icon, its stats, and its transactions. */
 export function FinanceAccountView() {
   const params = useParams<{ accountId: string }>();
-  const accountId = params.accountId ? decodeURIComponent(params.accountId) : "";
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const accountId =
+    extractFinanceAccountIdFromPathname(pathname) ??
+    extractEntityId(params.accountId ?? "");
   const router = useRouter();
   const nameId = useId();
   const {
@@ -28,6 +44,19 @@ export function FinanceAccountView() {
   } = useFinance();
 
   const account = getAccount(accountId);
+  const rawTxParam = searchParams.get("tx");
+  const focusedTx = useMemo(() => {
+    if (!rawTxParam) return undefined;
+    const txId = extractEntityId(rawTxParam);
+    return transactions.find((tx) => tx.id === txId);
+  }, [rawTxParam, transactions]);
+  const canonicalAccountHref = account
+    ? buildFinanceAccountHref(
+        account,
+        rawTxParam ? (focusedTx ?? rawTxParam) : undefined
+      )
+    : null;
+  useCanonicalUrl(account?.id, canonicalAccountHref);
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const iconWrapRef = useRef<HTMLDivElement>(null);
 
@@ -93,7 +122,13 @@ export function FinanceAccountView() {
             onClick={() => setIconPickerOpen((prev) => !prev)}
             className="inline-flex size-11 items-center justify-center rounded-lg text-2xl transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary"
           >
-            {account.icon ?? <Icon name="wallet" className="size-6 text-muted" />}
+            <ItemIcon
+              icon={account.icon}
+              imageClassName="size-7 rounded-md"
+              textClassName="leading-none"
+              compactTextClassName="text-sm font-bold leading-none"
+              fallback={<Icon name="wallet" className="size-6 text-muted" />}
+            />
           </button>
           {iconPickerOpen && (
             <IconPickerPopover

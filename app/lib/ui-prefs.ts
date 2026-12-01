@@ -1,6 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
+import { isSameLogicalPathname } from "./entity-urls";
 
 export const UI_PREFS_STORAGE_KEY = "maa-ui-prefs-v1";
 
@@ -197,10 +198,10 @@ export function recordRecentRoute(pathname: string): void {
   updateUiPrefs((prev) => {
     const existing = prev.recentRoutes ?? [];
     if (existing[0] === pathname) return prev;
-    const next = [pathname, ...existing.filter((p) => p !== pathname)].slice(
-      0,
-      10
-    );
+    const next = [
+      pathname,
+      ...existing.filter((p) => !isSameLogicalPathname(p, pathname)),
+    ].slice(0, 10);
     return { ...prev, recentRoutes: next };
   });
 }

@@ -1,7 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import {
+  useParams,
+  usePathname,
+  useRouter,
+  useSearchParams,
+} from "next/navigation";
 import {
   type FormEvent,
   useCallback,
@@ -12,6 +17,11 @@ import {
   useState,
 } from "react";
 import { Icon } from "../../assets/icons";
+import {
+  buildTodoProjectSlugHref,
+  extractEntityId,
+  extractTodoProjectIdFromPathname,
+} from "../../lib/entity-urls";
 import { useTodos } from "../../lib/todos-store";
 import {
   buildProjectTree,
@@ -24,8 +34,10 @@ import {
   type TodoViewLayout,
 } from "../../lib/todos-utils";
 import { useTodayIsoDate } from "../../lib/use-client-date";
+import { useCanonicalUrl } from "../../lib/use-canonical-url";
 import { useDismissible } from "../../lib/use-dismissible";
 import { IconPickerPopover } from "../IconPickerPopover";
+import { ItemIcon } from "../ItemIcon";
 import { buildSubtasksMap, InlineAddTaskTrigger } from "./TodoSharedBlocks";
 import { TodoTaskRow } from "./TodoTaskRow";
 import { TodoViewOptionsButton } from "./TodoViewHeader";
@@ -48,12 +60,16 @@ function legacyCopyText(text: string): boolean {
 /** Todoist-style Project workspace with editable header, sub-projects, sections, List & Board views, and drag-and-drop. */
 export function TodosProjectView() {
   const params = useParams<{ projectId: string }>();
-  const projectId = params.projectId
-    ? decodeURIComponent(params.projectId)
-    : "";
+  const pathname = usePathname();
+  const projectId =
+    extractTodoProjectIdFromPathname(pathname) ??
+    extractEntityId(params.projectId ?? "");
   const router = useRouter();
   const searchParams = useSearchParams();
-  const focusedSectionId = searchParams.get("section")?.trim() || null;
+  const rawSectionParam = searchParams.get("section");
+  const focusedSectionId = rawSectionParam
+    ? extractEntityId(rawSectionParam) || null
+    : null;
   const todayIso = useTodayIsoDate() ?? "";
   const titleInputId = useId();
   const newSectionInputId = useId();
@@ -73,6 +89,21 @@ export function TodosProjectView() {
   } = useTodos();
 
   const project = getProject(projectId);
+  const focusedSectionObj = focusedSectionId
+    ? sections.find(
+        (s) => s.id === focusedSectionId && s.projectId === projectId
+      )
+    : undefined;
+  const canonicalProjectHref = project
+    ? buildTodoProjectSlugHref(project, {
+        section: rawSectionParam
+          ? (focusedSectionObj ?? rawSectionParam)
+          : undefined,
+      })
+    : null;
+  useCanonicalUrl(project?.id, canonicalProjectHref, {
+    preserveOtherSearchParams: ["task"],
+  });
 
   const [sortBy, setSortBy] = useState<TodoSortBy>("manual");
   const [showCompleted, setShowCompleted] = useState(false);
@@ -340,7 +371,12 @@ export function TodosProjectView() {
                 className="inline-flex size-10 items-center justify-center rounded-lg text-xl transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary"
               >
                 {project.icon ? (
-                  <span>{project.icon}</span>
+                  <ItemIcon
+                    icon={project.icon}
+                    imageClassName="size-6 rounded-md"
+                    textClassName="leading-none"
+                    compactTextClassName="text-sm font-bold leading-none"
+                  />
                 ) : (
                   <span
                     className="inline-flex items-center"
@@ -433,11 +469,7 @@ export function TodosProjectView() {
                 onClick={() =>
                   void copyLink(
                     "project",
-                    buildTodoProjectUrl(
-                      project.id,
-                      null,
-                      window.location.origin
-                    )
+                    buildTodoProjectUrl(project, null, window.location.origin)
                   )
                 }
                 className={`inline-flex min-h-8 min-w-8 items-center justify-center rounded-md border border-border transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary ${
@@ -507,11 +539,16 @@ export function TodosProjectView() {
             {childProjects.map((child) => (
               <Link
                 key={child.id}
-                href={`/todos/project/${encodeURIComponent(child.id)}`}
+                href={buildTodoProjectSlugHref(child)}
                 className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-0.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary"
               >
                 {child.icon ? (
-                  <span aria-hidden="true">{child.icon}</span>
+                  <ItemIcon
+                    icon={child.icon}
+                    imageClassName="size-3.5 rounded-sm"
+                    textClassName="leading-none"
+                    compactTextClassName="text-[10px] font-semibold leading-none"
+                  />
                 ) : (
                   <span
                     aria-hidden="true"
@@ -609,8 +646,8 @@ export function TodosProjectView() {
                           void copyLink(
                             copyKey,
                             buildTodoProjectUrl(
-                              project.id,
-                              col.sectionId,
+                              project,
+                              { id: col.sectionId!, name: col.name },
                               window.location.origin
                             )
                           )
@@ -849,8 +886,8 @@ export function TodosProjectView() {
                         void copyLink(
                           secCopyKey,
                           buildTodoProjectUrl(
-                            project.id,
-                            sec.id,
+                            project,
+                            sec,
                             window.location.origin
                           )
                         )

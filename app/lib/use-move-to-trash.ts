@@ -3,11 +3,13 @@
 import { useRouter } from "next/navigation";
 import { useCallback } from "react";
 import { useDocs } from "./docs-store";
+import {
+  extractDatabaseIdFromPathname,
+  extractDocIdFromPathname,
+  isSameLogicalPathname,
+} from "./entity-urls";
 import { useSidePeek } from "./side-peek-store";
 import { useUiPrefs } from "./ui-prefs";
-
-const DOC_ROUTE = /^\/docs\/(?!db\/)([^/]+)\/?$/;
-const DB_ROUTE = /^\/docs\/db\/([^/]+)\/?$/;
 
 /**
  * Returns a handler that moves a doc to Trash, closes a side peek showing it,
@@ -30,15 +32,19 @@ export function useMoveToTrash() {
       }
 
       const isRouteAlive = (route: string) => {
-        const docMatch = DOC_ROUTE.exec(route);
-        if (docMatch) {
-          const id = decodeURIComponent(docMatch[1]);
-          return !trashedDocs.has(id) && docs.some((d) => d.id === id);
+        const routeDocId = extractDocIdFromPathname(route);
+        if (routeDocId) {
+          return (
+            !trashedDocs.has(routeDocId) &&
+            docs.some((d) => d.id === routeDocId)
+          );
         }
-        const dbMatch = DB_ROUTE.exec(route);
-        if (dbMatch) {
-          const id = decodeURIComponent(dbMatch[1]);
-          return !trashedDbs.has(id) && databases.some((db) => db.id === id);
+        const routeDbId = extractDatabaseIdFromPathname(route);
+        if (routeDbId) {
+          return (
+            !trashedDbs.has(routeDbId) &&
+            databases.some((db) => db.id === routeDbId)
+          );
         }
         return true;
       };
@@ -47,7 +53,7 @@ export function useMoveToTrash() {
       if (isRouteAlive(current)) return;
 
       const previous = (recentRoutes ?? []).find(
-        (route) => route !== current && isRouteAlive(route)
+        (route) => !isSameLogicalPathname(route, current) && isRouteAlive(route)
       );
       router.replace(previous ?? "/docs");
     },

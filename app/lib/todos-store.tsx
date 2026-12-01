@@ -20,10 +20,12 @@ import { createId } from "./docs-utils";
 import {
   collectProjectSubtree,
   computeNextRecurrenceDate,
+  getDefaultDueDateForRecurrence,
   isOverdue,
   normalizeDueTime,
   normalizeLabelName,
   normalizePlainDateIso,
+  normalizeRecurrence,
   repairProjectHierarchy,
   type TodoComment,
   type TodoLabel,
@@ -656,7 +658,16 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
         : projectId && input.sectionId
           ? input.sectionId
           : undefined;
-      const dueDate = normalizePlainDateIso(input.dueDate);
+      const recurrence = normalizeRecurrence(input.recurrence);
+      const rawDueDate = normalizePlainDateIso(input.dueDate);
+      const dueDate =
+        rawDueDate ??
+        (recurrence
+          ? getDefaultDueDateForRecurrence(
+              recurrence,
+              formatPlainDate(todayPlainDate())
+            ) || undefined
+          : undefined);
       const dueTime = dueDate ? normalizeDueTime(input.dueTime) : undefined;
       const cleanLabels = Array.from(
         new Set((input.labels ?? []).map(normalizeLabelName).filter(Boolean))
@@ -688,7 +699,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
         ...(parent ? { parentId: parent.id } : {}),
         ...(dueDate ? { dueDate } : {}),
         ...(dueTime ? { dueTime } : {}),
-        ...(input.recurrence ? { recurrence: input.recurrence } : {}),
+        ...(recurrence ? { recurrence } : {}),
       };
 
       setAllTasks((prev) => [...prev, task]);
@@ -748,6 +759,9 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
             } else {
               delete next.dueDate;
               delete next.dueTime;
+              if (!("recurrence" in patch) || !patch.recurrence) {
+                delete next.recurrence;
+              }
             }
           }
           if ("dueTime" in patch) {
@@ -758,8 +772,19 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
             else delete next.dueTime;
           }
           if ("recurrence" in patch) {
-            if (patch.recurrence) next.recurrence = patch.recurrence;
-            else delete next.recurrence;
+            const normRec = normalizeRecurrence(patch.recurrence);
+            if (normRec) {
+              next.recurrence = normRec;
+              if (!next.dueDate) {
+                const defaultDate = getDefaultDueDateForRecurrence(
+                  normRec,
+                  formatPlainDate(todayPlainDate())
+                );
+                if (defaultDate) next.dueDate = defaultDate;
+              }
+            } else {
+              delete next.recurrence;
+            }
           }
           if (patch.labels !== undefined) {
             next.labels = Array.from(
@@ -794,6 +819,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
         updatedAt: nowIso,
       };
       delete copy.completedAt;
+      delete copy.lastCompletedDate;
       delete copy.comments;
       setAllTasks((prev) => [...prev, copy]);
       return copy;
@@ -841,6 +867,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
         if (target.recurrence) {
           const prevDueDate = target.dueDate;
           const prevDueTime = target.dueTime;
+          const prevLastCompletedDate = target.lastCompletedDate;
           const nextDueDate = computeNextRecurrenceDate(
             prevDueDate ?? currentTodayIso,
             target.recurrence,
@@ -850,7 +877,12 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
           setAllTasks((prev) =>
             prev.map((t) =>
               t.id === id
-                ? { ...t, dueDate: nextDueDate, updatedAt: nowIso }
+                ? {
+                    ...t,
+                    dueDate: nextDueDate,
+                    lastCompletedDate: currentTodayIso,
+                    updatedAt: nowIso,
+                  }
                 : t
             )
           );
@@ -871,6 +903,11 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
                   else delete restored.dueDate;
                   if (prevDueTime) restored.dueTime = prevDueTime;
                   else delete restored.dueTime;
+                  if (prevLastCompletedDate) {
+                    restored.lastCompletedDate = prevLastCompletedDate;
+                  } else {
+                    delete restored.lastCompletedDate;
+                  }
                   return restored;
                 })
               );

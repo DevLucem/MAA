@@ -10,6 +10,9 @@ import {
   useState,
 } from "react";
 import { Icon } from "../../assets/icons";
+import { isImageIconUrl } from "../../lib/icon-utils";
+import { RichDescriptionEditor } from "../RichDescriptionEditor";
+import { InlineLinkChips } from "../RichLinkText";
 import {
   type TransactionDialogRequest,
   useFinance,
@@ -169,6 +172,13 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
     const dialog = dialogRef.current;
     if (!dialog || "closedBy" in HTMLDialogElement.prototype) return;
     const isOutside = (event: PointerEvent) => {
+      if (
+        (event.target as Element | null)?.closest(
+          "[data-selection-link-toolbar]"
+        )
+      ) {
+        return false;
+      }
       const rect = dialog.getBoundingClientRect();
       return (
         event.clientX < rect.left ||
@@ -346,6 +356,7 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
   return (
     <dialog
       ref={dialogRef}
+      data-mention-context="finance"
       aria-labelledby={titleId}
       {...({ closedby: "any" } as Record<string, string>)}
       onClose={onClose}
@@ -424,6 +435,7 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
             <input
               id={`${baseId}-name`}
               type="text"
+              data-linkable="markdown"
               required
               autoFocus
               autoComplete="off"
@@ -444,6 +456,7 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
               aria-describedby={tagHintId}
               className={inputClass}
             />
+            <InlineLinkChips text={name} onBeforeNavigate={close} />
             {tagSuggestions.length > 0 && (
               <div className="mt-1.5 flex flex-wrap items-center gap-1" aria-label="Tag suggestions">
                 {tagSuggestions.map((tag) => (
@@ -620,7 +633,9 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
                 {accountOptions.map(({ account, depth }) => (
                   <option key={account.id} value={account.id}>
                     {"\u00A0\u00A0".repeat(depth)}
-                    {account.icon ? `${account.icon} ` : ""}
+                    {account.icon && !isImageIconUrl(account.icon)
+                      ? `${account.icon} `
+                      : ""}
                     {accountDisplayName(account)}
                   </option>
                 ))}
@@ -727,12 +742,14 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
             <label htmlFor={`${baseId}-note`} className={labelClass}>
               Note <span className="font-normal">(optional)</span>
             </label>
-            <textarea
+            <RichDescriptionEditor
               id={`${baseId}-note`}
-              rows={2}
+              ariaLabel="Note"
               value={note}
-              onChange={(e) => handleTaggedChange(e.target.value, setNote)}
-              className="w-full resize-y rounded-md border border-border bg-canvas px-3 py-2 text-sm text-foreground placeholder:text-muted focus-visible:outline-2 focus-visible:outline-primary"
+              onChange={setNote}
+              onBeforeNavigate={close}
+              placeholder="Add notes… (supports ###, - list, 1. list, ---)"
+              className="min-h-16 w-full rounded-md border border-border bg-canvas px-3 py-2 text-sm text-foreground focus-within:outline-2 focus-within:outline-primary"
             />
           </div>
 

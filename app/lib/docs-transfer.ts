@@ -1,6 +1,7 @@
 import type { DatabasePropertySchema, InlineDatabase } from "./database-types";
 import { normalizeDatabase, normalizeDoc } from "./docs-storage";
 import {
+  cloneRoutineConfig,
   createId,
   type Doc,
   type DocBlock,
@@ -1037,6 +1038,7 @@ function remapImportedBlocks(
       ...block,
       id: createId(),
       ...(block.todoEmbed ? { todoEmbed: { ...block.todoEmbed } } : {}),
+      ...(block.routine ? { routine: cloneRoutineConfig(block.routine) } : {}),
     };
 
     if (block.syncGroupId) {

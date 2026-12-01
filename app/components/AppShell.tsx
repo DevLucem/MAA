@@ -20,13 +20,20 @@ import {
 } from "./AgentCompanionWidget";
 import { AppToolbar } from "./AppToolbar";
 import { DebouncedAutoSave } from "./DebouncedAutoSave";
+import { DocTabIconSync } from "./DocTabIconSync";
 import { DocsSidebar } from "./DocsSidebar";
 import { FinanceSidebar } from "./FinanceSidebar";
 import { TransactionDialogHost } from "./finance/TransactionDialog";
+import { InlineMentionMenu } from "./InlineMentionMenu";
 import { SettingsDialog } from "./SettingsDialog";
+import { SelectionLinkToolbar } from "./SelectionLinkToolbar";
 import { SidePeekPanel } from "./SidePeekPanel";
 import { TodoDialogsHost } from "./todos/TodoDialogsHost";
 import { TodosSidebar } from "./TodosSidebar";
+import {
+  openWorkspaceSearch,
+  WorkspaceSearchDialog,
+} from "./WorkspaceSearchDialog";
 
 function RecentRouteTracker() {
   const pathname = usePathname();
@@ -79,6 +86,24 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
           }`}
         >
           <div className="scroll-region min-h-0 flex-1">
+            <div className="px-3 pt-3 pb-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  openWorkspaceSearch();
+                }}
+                className="flex w-full items-center justify-between gap-2 rounded-md border border-border bg-canvas px-2.5 py-1.5 text-xs font-medium text-muted transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                <span className="flex items-center gap-2">
+                  <Icon name="search" className="size-3.5 shrink-0" />
+                  <span>Search</span>
+                </span>
+                <kbd className="rounded bg-surface px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                  ⌘K
+                </kbd>
+              </button>
+            </div>
             <Suspense fallback={null}>
               <DocsSidebar onNavigate={() => setMobileOpen(false)} />
               <FinanceSidebar onNavigate={() => setMobileOpen(false)} />
@@ -136,11 +161,17 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
       <Suspense fallback={null}>
         <AgentFloatingWidget />
       </Suspense>
+      <SelectionLinkToolbar />
+      <Suspense fallback={null}>
+        <InlineMentionMenu />
+        <WorkspaceSearchDialog />
+      </Suspense>
       <SettingsDialog open={settingsOpen} onClose={closeSettings} />
       <TransactionDialogHost />
       <DebouncedAutoSave />
       <Suspense fallback={null}>
         <RecentRouteTracker />
+        <DocTabIconSync />
         <TodoDialogsHost />
       </Suspense>
     </>

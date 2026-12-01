@@ -449,6 +449,29 @@ select.h-10 {
     }
   }
 
+  .smart-token-highlight {
+    --smart-token-bg: color-mix(in srgb, var(--primary) 16%, transparent);
+    background-color: var(--smart-token-bg);
+    color: transparent;
+    padding-block: 0.12em;
+    border-radius: 4px;
+    box-shadow: 0 0 0 2px var(--smart-token-bg);
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+
+    @media (forced-colors: active) {
+      background-color: Mark;
+      box-shadow: 0 0 0 1px Mark;
+    }
+  }
+
+  .mention-target-flash {
+    border-radius: 6px;
+    background-color: color-mix(in srgb, var(--primary) 14%, transparent);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 14%, transparent);
+    transition: background-color 0.4s ease, box-shadow 0.4s ease;
+  }
+
   .todo-toast-popover {
     position: fixed;
     inset-block-start: auto;

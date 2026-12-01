@@ -4,6 +4,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useId, useMemo, useState } from "react";
 import { Icon } from "../assets/icons";
+import {
+  buildTodoProjectSlugHref,
+  extractTodoProjectIdFromPathname,
+  isSameLogicalPathname,
+} from "../lib/entity-urls";
 import { useTodos } from "../lib/todos-store";
 import { updateUiPrefs, useUiPrefs } from "../lib/ui-prefs";
 import {
@@ -12,6 +17,7 @@ import {
   projectDisplayName,
   type TodoProject,
 } from "../lib/todos-utils";
+import { ItemIcon } from "./ItemIcon";
 
 function getRowIndent(level: number): string {
   return `${1 + level * 0.75}rem`;
@@ -43,8 +49,8 @@ function ProjectTreeNode({
   const children = childrenByParent.get(project.id) ?? [];
   const hasChildren = children.length > 0;
   const isExpanded = !collapsedIds.has(project.id);
-  const href = `/todos/project/${encodeURIComponent(project.id)}`;
-  const isActive = pathname === href;
+  const href = buildTodoProjectSlugHref(project);
+  const isActive = extractTodoProjectIdFromPathname(pathname) === project.id;
   const name = projectDisplayName(project);
   const count = countByProject.get(project.id) ?? 0;
 
@@ -84,11 +90,13 @@ function ProjectTreeNode({
           className="flex min-w-0 flex-1 items-center gap-1.5 rounded py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-primary"
         >
           {project.icon ? (
-            <span
-              aria-hidden="true"
-              className="inline-flex size-4 shrink-0 items-center justify-center text-sm leading-none"
-            >
-              {project.icon}
+            <span className="inline-flex size-4 shrink-0 items-center justify-center text-sm leading-none">
+              <ItemIcon
+                icon={project.icon}
+                imageClassName="size-4 rounded-sm"
+                textClassName="leading-none"
+                compactTextClassName="text-[10px] font-semibold leading-none"
+              />
             </span>
           ) : (
             <span
@@ -182,11 +190,7 @@ export function TodosSidebar({ onNavigate }: { onNavigate?: () => void }) {
   const isInbox = pathname === "/todos/inbox";
   const isTodosRoute =
     pathname === "/todos" || pathname.startsWith("/todos/");
-  const activeProjectId = pathname.startsWith("/todos/project/")
-    ? decodeURIComponent(
-        pathname.slice("/todos/project/".length).split("/")[0] ?? ""
-      )
-    : null;
+  const activeProjectId = extractTodoProjectIdFromPathname(pathname);
 
   const { roots, childrenByParent } = useMemo(
     () => buildProjectTree(projects),
@@ -196,8 +200,9 @@ export function TodosSidebar({ onNavigate }: { onNavigate?: () => void }) {
   // Keep the active project's ancestors open unless manually collapsed on this route.
   const effectiveCollapsedIds = useMemo(() => {
     if (!activeProjectId) return collapsedIds;
-    const manuallyClosed =
-      userClosedOnPath.path === pathname ? userClosedOnPath.ids : null;
+    const manuallyClosed = isSameLogicalPathname(userClosedOnPath.path, pathname)
+      ? userClosedOnPath.ids
+      : null;
     const next = new Set(collapsedIds);
     let changed = false;
     for (const ancestor of getProjectAncestors(projects, activeProjectId)) {
@@ -219,7 +224,9 @@ export function TodosSidebar({ onNavigate }: { onNavigate?: () => void }) {
       return { ...prev, todosCollapsedIds: Array.from(next) };
     });
     setUserClosedOnPath((prev) => {
-      const ids = new Set(prev.path === pathname ? prev.ids : []);
+      const ids = new Set(
+        isSameLogicalPathname(prev.path, pathname) ? prev.ids : []
+      );
       if (nextCollapsed) ids.add(id);
       else ids.delete(id);
       return { path: pathname, ids };

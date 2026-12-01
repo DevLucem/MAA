@@ -13,6 +13,12 @@ import {
   serializeWorkspaceExport,
   type ThemePreference,
 } from "../lib/docs-transfer";
+import {
+  extractDatabaseIdFromPathname,
+  extractDocIdFromPathname,
+  extractFinanceAccountIdFromPathname,
+  extractTodoProjectIdFromPathname,
+} from "../lib/entity-urls";
 import { useFinance } from "../lib/finance-store";
 import { collectAccountSubtree } from "../lib/finance-utils";
 import { useTodos } from "../lib/todos-store";
@@ -367,28 +373,23 @@ export function SettingsDialog({
 
     if (importMode === "replace") {
       const currentPath = window.location.pathname;
-      if (currentPath.startsWith("/docs/db/")) {
-        const currentDbId = decodeURIComponent(
-          currentPath.slice("/docs/db/".length).split("/")[0] ?? ""
-        );
+      const currentDbId = extractDatabaseIdFromPathname(currentPath);
+      const currentDocId = extractDocIdFromPathname(currentPath);
+      const currentAccountId = extractFinanceAccountIdFromPathname(currentPath);
+      const currentProjectId = extractTodoProjectIdFromPathname(currentPath);
+      if (currentDbId) {
         if (
           !bundle.databases.some((db) => !db.trashedAt && db.id === currentDbId)
         ) {
           router.replace("/docs");
         }
-      } else if (currentPath.startsWith("/docs/")) {
-        const currentDocId = decodeURIComponent(
-          currentPath.slice("/docs/".length).split("/")[0] ?? ""
-        );
+      } else if (currentDocId) {
         if (
           !bundle.docs.some((doc) => !doc.trashedAt && doc.id === currentDocId)
         ) {
           router.replace("/docs");
         }
-      } else if (currentPath.startsWith("/finance/") && bundle.finance) {
-        const currentAccountId = decodeURIComponent(
-          currentPath.slice("/finance/".length).split("/")[0] ?? ""
-        );
+      } else if (currentAccountId && bundle.finance) {
         const hiddenFinanceIds = new Set<string>();
         for (const acc of bundle.finance.accounts) {
           if (acc.trashedAt) {
@@ -406,10 +407,7 @@ export function SettingsDialog({
         if (!hasActiveAccount) {
           router.replace("/finance");
         }
-      } else if (currentPath.startsWith("/todos/project/") && bundle.todos) {
-        const currentProjectId = decodeURIComponent(
-          currentPath.slice("/todos/project/".length).split("/")[0] ?? ""
-        );
+      } else if (currentProjectId && bundle.todos) {
         const hiddenTodoProjectIds = new Set<string>();
         for (const proj of bundle.todos.projects) {
           if (proj.trashedAt) {

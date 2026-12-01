@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { Icon } from "../../assets/icons";
+import { ItemIcon } from "../ItemIcon";
+import { RichLinkText } from "../RichLinkText";
 import {
   type DatabasePropertySchema,
   formatNumberProperty,
@@ -15,6 +17,7 @@ import {
 } from "../../lib/database-types";
 import { useDocs } from "../../lib/docs-store";
 import { type Doc, isSafeHref } from "../../lib/docs-utils";
+import { buildDocHref } from "../../lib/entity-urls";
 import { useDismissible } from "../../lib/use-dismissible";
 
 interface PropertyCellInputProps {
@@ -264,11 +267,16 @@ export function PropertyCellInput({
           return (
             <Link
               key={targetId}
-              href={`/docs/${targetId}`}
+              href={buildDocHref({ id: targetId, title: target?.title })}
               className="inline-flex items-center gap-1 rounded border border-border bg-surface px-1.5 py-0.5 text-xs font-medium text-foreground hover:bg-secondary"
             >
               {target?.icon ? (
-                <span aria-hidden="true">{target.icon}</span>
+                <ItemIcon
+                  icon={target.icon}
+                  imageClassName="size-3 rounded-sm"
+                  textClassName="leading-none"
+                  compactTextClassName="text-[10px] font-semibold leading-none"
+                />
               ) : (
                 <Icon name="document" className="size-3 text-muted" />
               )}
@@ -382,7 +390,11 @@ export function PropertyCellInput({
   if (isDisabled) {
     return (
       <span className="text-xs text-foreground">
-        {strVal || <span className="text-muted/60">Empty</span>}
+        {strVal ? (
+          <RichLinkText text={strVal} />
+        ) : (
+          <span className="text-muted/60">Empty</span>
+        )}
       </span>
     );
   }
@@ -390,6 +402,7 @@ export function PropertyCellInput({
   return (
     <input
       type="text"
+      data-linkable="markdown"
       aria-label={prop.name}
       value={strVal}
       placeholder="Empty"

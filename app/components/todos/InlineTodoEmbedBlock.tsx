@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 import { Icon } from "../../assets/icons";
+import { ItemIcon } from "../ItemIcon";
 import { FULL_MONTHS, parsePlainDate } from "../../lib/database-types";
 import type {
   TodoEmbedConfig,
@@ -679,7 +680,7 @@ function InlineTodoEmbedContent({
   };
 
   const projectName = projectDisplayName(project);
-  const targetHref = buildTodoProjectHref(project.id, section?.id);
+  const targetHref = buildTodoProjectHref(project, section);
   const dayHeader = formatDayHeader(selectedIso, todayIso);
   const subtitle =
     activeRange === "all"
@@ -732,9 +733,12 @@ function InlineTodoEmbedContent({
               className="inline-flex min-w-0 items-center gap-1.5 rounded text-base font-semibold text-foreground transition-colors hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
             >
               {project.icon ? (
-                <span aria-hidden="true" className="shrink-0 leading-none">
-                  {project.icon}
-                </span>
+                <ItemIcon
+                  icon={project.icon}
+                  imageClassName="size-4 rounded-sm"
+                  textClassName="leading-none"
+                  compactTextClassName="text-xs font-bold leading-none"
+                />
               ) : (
                 <span
                   aria-hidden="true"

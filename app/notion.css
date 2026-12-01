@@ -322,17 +322,28 @@
   overscroll-behavior: contain;
 }
 
-/* Show empty block placeholders only while focused; keep single-line spacer height when unfocused */
+/* Show empty block placeholders only while focused; keep out of flow so Chromium never splits typed text into stray <div>s */
+.editor-block {
+  position: relative;
+  min-height: 1.5em;
+  min-height: 1lh;
+}
+
 .editor-block:empty:not(:focus)::before {
-  content: "\200B";
-  content: "\200B" / "";
-  pointer-events: none;
+  content: none;
 }
 
 .editor-block:empty:focus::before {
   content: attr(data-placeholder);
+  position: absolute;
+  inset-inline-start: 0;
+  top: 0;
   color: var(--muted);
   pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
 }
 
 /* Polite synced block indicator shown only on focus or while synced controls are open */
@@ -357,4 +368,68 @@
 .synced-block-shell[data-synced-active="true"] > .synced-block-toolbar {
   opacity: 1;
   pointer-events: auto;
+}
+
+/* Floating selection-to-link popover toolbar */
+.selection-link-popover {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+  z-index: 60;
+}
+
+@supports not selector(:popover-open) {
+  .selection-link-popover:not(.\:popover-open) {
+    display: block;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .selection-link-popover:is(:popover-open, .\:popover-open) {
+    transition: opacity 120ms ease, translate 120ms ease;
+    opacity: 1;
+    translate: 0 0;
+
+    @starting-style {
+      opacity: 0;
+      translate: 0 4px;
+    }
+  }
+}
+
+@media (forced-colors: active) {
+  .selection-link-popover {
+    border: 1px solid ButtonText;
+  }
+}
+
+/* Custom-styled determinate <progress> bar for Routine blocks */
+progress.routine-progress {
+  appearance: none;
+  border: 0 solid;
+  overflow: clip;
+  --progress-bar-radius: 9999px;
+  border-radius: var(--progress-bar-radius);
+  background: var(--secondary);
+}
+
+progress.routine-progress[data-complete="true"] {
+  --progress-bar-fill: var(--success);
+}
+
+progress.routine-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+progress.routine-progress::-webkit-progress-value {
+  background: var(--progress-bar-fill, var(--primary));
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 220ms ease;
+}
+
+progress.routine-progress::-moz-progress-bar {
+  background: var(--progress-bar-fill, var(--primary));
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 220ms ease;
 }

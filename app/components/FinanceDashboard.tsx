@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useMemo } from "react";
 import { Icon } from "../assets/icons";
+import { buildFinanceAccountHref } from "../lib/entity-urls";
 import { useFinance } from "../lib/finance-store";
 import { buildAccountTree } from "../lib/finance-utils";
 import { AccountBreakdown } from "./finance/AccountBreakdown";
@@ -18,7 +19,7 @@ export function FinanceDashboard() {
 
   const handleCreateAccount = () => {
     const account = createAccount();
-    router.push(`/finance/${encodeURIComponent(account.id)}`);
+    router.push(buildFinanceAccountHref(account));
   };
 
   return (

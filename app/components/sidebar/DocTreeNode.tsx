@@ -7,8 +7,17 @@ import { Icon } from "../../assets/icons";
 import type { InlineDatabase } from "../../lib/database-types";
 import { collectBlockTreeChildRefs } from "../../lib/docs-storage";
 import type { Doc, MoveDocTarget } from "../../lib/docs-utils";
+import {
+  buildDatabaseHref,
+  buildDocHref,
+  extractDatabaseIdFromPathname,
+  extractDocIdFromPathname,
+  extractEntityId,
+  isSameLogicalPathname,
+} from "../../lib/entity-urls";
 import { useSidePeek } from "../../lib/side-peek-store";
 import { DATABASE_VIEW_ICONS } from "../InlineDatabaseBlock";
+import { ItemIcon } from "../ItemIcon";
 
 export interface DocTreeNodeProps {
   doc: Doc;
@@ -87,10 +96,10 @@ export function DocTreeNode({
   const childDbs = dbsByParentDoc.get(doc.id) ?? [];
   const hasChildren = children.length > 0 || childDbs.length > 0;
   const isExpanded = !collapsedIds.has(doc.id);
-  const href = `/docs/${doc.id}`;
-  const isActive = pathname === href;
+  const href = buildDocHref(doc);
+  const isActive = extractDocIdFromPathname(pathname) === doc.id;
   const isPeekActive = Boolean(
-    peek && peek.pathname === pathname && peek.docId === doc.id
+    peek && isSameLogicalPathname(peek.pathname, pathname) && peek.docId === doc.id
   );
   const title = doc.title.trim() || "Untitled";
   const isBeingDragged = draggedDocId === doc.id;
@@ -183,11 +192,13 @@ export function DocTreeNode({
           className="flex min-w-0 flex-1 items-center gap-1.5 rounded py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-primary"
         >
           {doc.icon ? (
-            <span
-              aria-hidden="true"
-              className="inline-flex size-4 shrink-0 items-center justify-center text-sm leading-none"
-            >
-              {doc.icon}
+            <span className="inline-flex size-4 shrink-0 items-center justify-center text-sm leading-none">
+              <ItemIcon
+                icon={doc.icon}
+                imageClassName="size-4 rounded-sm"
+                textClassName="leading-none"
+                compactTextClassName="text-[10px] font-semibold leading-none"
+              />
             </span>
           ) : (
             <Icon name="document" className="size-4 shrink-0 text-muted" />
@@ -267,14 +278,17 @@ export function DocTreeNode({
             }
 
             const { db } = entry;
-            const dbHref = `/docs/db/${encodeURIComponent(db.id)}`;
-            const isDbActive = pathname === dbHref;
+            const dbHref = buildDatabaseHref(db);
+            const isDbActive = extractDatabaseIdFromPathname(pathname) === db.id;
             const dbExpanded = expandedDbIds.has(db.id);
             const hasViews = db.views.length > 0;
+            const resolvedViewParamId = activeViewParam
+              ? extractEntityId(activeViewParam)
+              : null;
             const activeViewIdForDb = isDbActive
-              ? activeViewParam &&
-                db.views.some((v) => v.id === activeViewParam)
-                ? activeViewParam
+              ? resolvedViewParamId &&
+                db.views.some((v) => v.id === resolvedViewParamId)
+                ? resolvedViewParamId
                 : (db.views[0]?.id ?? null)
               : null;
 
@@ -319,11 +333,13 @@ export function DocTreeNode({
                     className="flex min-w-0 flex-1 items-center gap-1.5 rounded py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-primary"
                   >
                     {db.icon ? (
-                      <span
-                        aria-hidden="true"
-                        className="inline-flex size-4 shrink-0 items-center justify-center text-sm leading-none"
-                      >
-                        {db.icon}
+                      <span className="inline-flex size-4 shrink-0 items-center justify-center text-sm leading-none">
+                        <ItemIcon
+                          icon={db.icon}
+                          imageClassName="size-4 rounded-sm"
+                          textClassName="leading-none"
+                          compactTextClassName="text-[10px] font-semibold leading-none"
+                        />
                       </span>
                     ) : (
                       <Icon
@@ -349,7 +365,7 @@ export function DocTreeNode({
                 {dbExpanded && hasViews && (
                   <ul className="mt-0.5 space-y-0.5">
                     {db.views.map((view) => {
-                      const viewHref = `${dbHref}?view=${encodeURIComponent(view.id)}`;
+                      const viewHref = buildDatabaseHref(db, view);
                       const isViewActive =
                         isDbActive && activeViewIdForDb === view.id;
                       return (

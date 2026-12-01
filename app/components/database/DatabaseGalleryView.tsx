@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { Icon } from "../../assets/icons";
+import { ItemIcon } from "../ItemIcon";
 import { PageItemMenu } from "../PageItemMenu";
 import {
   type DatabaseView,
@@ -18,6 +19,7 @@ import {
   htmlToPlainText,
   resolveCoverBackground,
 } from "../../lib/docs-utils";
+import { buildDocHref } from "../../lib/entity-urls";
 
 interface DatabaseGalleryViewProps {
   db: InlineDatabase;
@@ -62,6 +64,7 @@ export function DatabaseGalleryView({
                 b.type !== "columns" &&
                 (b.type === "database" ||
                   b.type === "todo-embed" ||
+                  b.type === "routine" ||
                   htmlToPlainText(b.content).length > 0)
             )
             .slice(0, 4);
@@ -115,6 +118,16 @@ export function DatabaseGalleryView({
                             </p>
                           );
                         }
+                        if (block.type === "routine") {
+                          return (
+                            <p
+                              key={block.id}
+                              className="truncate font-medium text-foreground/80"
+                            >
+                              🔁 {text || "Routine"}
+                            </p>
+                          );
+                        }
                         if (
                           block.type === "h1" ||
                           block.type === "h2" ||
@@ -131,7 +144,7 @@ export function DatabaseGalleryView({
                         }
                         if (block.type === "bullet") {
                           return (
-                            <p key={block.id} className="truncate">
+                            <p key={block.id} className="truncate ps-2">
                               • {text}
                             </p>
                           );
@@ -149,13 +162,16 @@ export function DatabaseGalleryView({
 
               <h4 className="px-3 pt-2.5 text-sm font-medium text-foreground">
                 <Link
-                  href={`/docs/${row.id}`}
+                  href={buildDocHref(row)}
                   className="card-link inline-flex max-w-full items-center gap-1.5"
                 >
                   {row.icon ? (
-                    <span aria-hidden="true" className="shrink-0">
-                      {row.icon}
-                    </span>
+                    <ItemIcon
+                      icon={row.icon}
+                      imageClassName="size-3.5 rounded-sm"
+                      textClassName="leading-none"
+                      compactTextClassName="text-[10px] font-semibold leading-none"
+                    />
                   ) : (
                     <Icon
                       name="document"

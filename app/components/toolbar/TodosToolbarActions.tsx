@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { type CSSProperties, useId } from "react";
 import { Icon } from "../../assets/icons";
+import { buildTodoProjectSlugHref } from "../../lib/entity-urls";
 import { useTodos } from "../../lib/todos-store";
 import {
   buildTodoProjectUrl,
@@ -29,6 +30,7 @@ export function TodosToolbarActions({
 }) {
   const router = useRouter();
   const {
+    projects,
     countByProject,
     openQuickAdd,
     openProjectDialog,
@@ -187,7 +189,7 @@ export function TodosToolbarActions({
                 onClick={async () => {
                   closeMenu();
                   const url = buildTodoProjectUrl(
-                    project.id,
+                    project,
                     null,
                     window.location.origin
                   );
@@ -209,11 +211,16 @@ export function TodosToolbarActions({
               <button
                 type="button"
                 onClick={() => {
+                  const parentProject = project.parentId
+                    ? projects.find((p) => p.id === project.parentId)
+                    : undefined;
                   closeMenu();
                   moveProjectToTrash(project.id);
                   router.push(
                     project.parentId
-                      ? `/todos/project/${encodeURIComponent(project.parentId)}`
+                      ? buildTodoProjectSlugHref(
+                          parentProject ?? { id: project.parentId }
+                        )
                       : "/todos"
                   );
                 }}

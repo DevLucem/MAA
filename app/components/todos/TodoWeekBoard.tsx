@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { Icon } from "../../assets/icons";
+import { ItemIcon } from "../ItemIcon";
 import {
   dayOfWeek,
   parsePlainDate,
@@ -20,6 +21,9 @@ import {
   type TodoTask,
 } from "../../lib/todos-utils";
 import { useDismissible } from "../../lib/use-dismissible";
+import { stripMarkdownLinks } from "../../lib/inline-links";
+import { markdownToPreviewText } from "../../lib/rich-markdown";
+import { RichLinkText } from "../RichLinkText";
 import { InlineAddTaskTrigger, TodoOverdueSection } from "./TodoSharedBlocks";
 import { TodoTaskRow } from "./TodoTaskRow";
 
@@ -154,26 +158,28 @@ function TodoWeekCard({
         </label>
 
         <div className="min-w-0 flex-1">
-          <button
-            type="button"
-            onClick={() => openTaskModal(task.id)}
-            className="block w-full rounded text-start focus-visible:outline-2 focus-visible:outline-primary"
-          >
+          <div className="relative block w-full rounded text-start">
+            <button
+              type="button"
+              aria-label={`Open task "${stripMarkdownLinks(task.title)}"`}
+              onClick={() => openTaskModal(task.id)}
+              className="absolute inset-0 rounded focus-visible:outline-2 focus-visible:outline-primary"
+            />
             <span
-              className={`block text-[13px] leading-snug font-medium ${
+              className={`pointer-events-none relative block text-[13px] leading-snug font-medium ${
                 task.completed
                   ? "text-muted line-through"
                   : "text-foreground hover:text-primary"
               }`}
             >
-              {task.title}
+              <RichLinkText text={task.title} />
             </span>
             {task.description && (
-              <span className="mt-0.5 line-clamp-1 block text-xs text-muted">
-                {task.description}
+              <span className="pointer-events-none relative mt-0.5 line-clamp-1 block text-xs text-muted">
+                <RichLinkText text={markdownToPreviewText(task.description)} />
               </span>
             )}
-          </button>
+          </div>
 
           {/* Metadata row */}
           {(showTimeOrRecurrence ||
@@ -252,16 +258,19 @@ function TodoWeekCard({
                 <Link
                   href={
                     project
-                      ? `/todos/project/${encodeURIComponent(project.id)}`
+                      ? buildTodoProjectHref(project, section)
                       : "/todos/inbox"
                   }
                   className="inline-flex min-w-0 max-w-full items-center gap-1 text-muted transition-colors hover:text-foreground"
                 >
                   {project ? (
                     project.icon ? (
-                      <span aria-hidden="true" className="shrink-0 leading-none">
-                        {project.icon}
-                      </span>
+                      <ItemIcon
+                        icon={project.icon}
+                        imageClassName="size-3 rounded-sm"
+                        textClassName="leading-none"
+                        compactTextClassName="text-[10px] font-semibold leading-none"
+                      />
                     ) : (
                       <span
                         aria-hidden="true"
@@ -284,7 +293,7 @@ function TodoWeekCard({
                 section &&
                 task.projectId && (
                   <Link
-                    href={buildTodoProjectHref(task.projectId, section.id)}
+                    href={buildTodoProjectHref(project ?? task.projectId, section)}
                     className="inline-flex min-w-0 max-w-full items-center gap-1 text-muted transition-colors hover:text-foreground"
                   >
                     <span className="truncate">{section.name}</span>

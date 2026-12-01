@@ -1,6 +1,6 @@
 "use client";
 
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   type FormEvent,
   type KeyboardEvent,
@@ -12,27 +12,45 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Icon } from "../../assets/icons";
+import { ItemIcon } from "../ItemIcon";
 import { useAgent } from "../../lib/agent-store";
 import { NOTION_COLOR_PILL_CLASS, type NotionColor } from "../../lib/database-types";
-import { useTodos } from "../../lib/todos-store";
+import {
+  buildTodoProjectSlugHref,
+  buildTodoTaskHref,
+  extractEntityId,
+  extractTodoProjectIdFromPathname,
+  formatSlugId,
+} from "../../lib/entity-urls";
+import { type TaskPatch, useTodos } from "../../lib/todos-store";
 import {
   addDaysIso,
+  adjustDismissedSpans,
+  areRecurrencesEqual,
+  type DismissedTokenSpan,
   flattenProjectTree,
   formatRecurrenceLabel,
   formatTodoDueLabel,
+  getDefaultDueDateForRecurrence,
   normalizeLabelName,
+  type ParsedQuickTodoToken,
+  parseTodoQuickInput,
   PRIORITY_META,
   PROJECT_COLORS,
   projectDisplayName,
   type TodoPriority,
   type TodoProject,
-  type TodoRecurrence,
   type TodoTask,
   type TodoViewLayout,
 } from "../../lib/todos-utils";
 import { useTodayIsoDate } from "../../lib/use-client-date";
 import { useDismissible } from "../../lib/use-dismissible";
+import { stripMarkdownLinks } from "../../lib/inline-links";
 import { IconPickerPopover } from "../IconPickerPopover";
+import { RichDescriptionEditor } from "../RichDescriptionEditor";
+import { InlineLinkChips, RichLinkText } from "../RichLinkText";
+import { SmartTaskTitleInput } from "./SmartTaskTitleInput";
+import { TodoRecurrenceControl } from "./TodoRecurrenceControl";
 import { TodoTaskComposer } from "./TodoTaskComposer";
 
 function useDialogLightDismissFallback(
@@ -45,6 +63,13 @@ function useDialogLightDismissFallback(
     if ("closedBy" in HTMLDialogElement.prototype) return;
 
     const isOutside = (event: PointerEvent) => {
+      if (
+        (event.target as Element | null)?.closest(
+          "[data-selection-link-toolbar]"
+        )
+      ) {
+        return false;
+      }
       const rect = dialog.getBoundingClientRect();
       return (
         event.clientX < rect.left ||
@@ -97,6 +122,7 @@ function TodoQuickAddDialog() {
   return (
     <dialog
       ref={dialogRef}
+      data-mention-context="todos"
       aria-labelledby={titleId}
       {...({ closedby: "any" } as Record<string, string>)}
       onClose={closeQuickAdd}
@@ -132,43 +158,6 @@ function TodoQuickAddDialog() {
   );
 }
 
-const RECURRENCE_OPTIONS: ReadonlyArray<{
-  id: string;
-  label: string;
-  value?: TodoRecurrence;
-}> = [
-  { id: "none", label: "No repeat" },
-  { id: "daily", label: "Every day", value: { frequency: "daily", interval: 1 } },
-  {
-    id: "weekdays",
-    label: "Every weekday",
-    value: { frequency: "weekdays", interval: 1 },
-  },
-  { id: "weekly", label: "Every week", value: { frequency: "weekly", interval: 1 } },
-  {
-    id: "biweekly",
-    label: "Every 2 weeks",
-    value: { frequency: "weekly", interval: 2 },
-  },
-  {
-    id: "monthly",
-    label: "Every month",
-    value: { frequency: "monthly", interval: 1 },
-  },
-  { id: "yearly", label: "Every year", value: { frequency: "yearly", interval: 1 } },
-];
-
-function getRecurrenceOptionId(rec: TodoRecurrence | undefined): string {
-  if (!rec) return "none";
-  if (rec.frequency === "daily" && rec.interval === 1) return "daily";
-  if (rec.frequency === "weekdays") return "weekdays";
-  if (rec.frequency === "weekly" && rec.interval === 1) return "weekly";
-  if (rec.frequency === "weekly" && rec.interval === 2) return "biweekly";
-  if (rec.frequency === "monthly" && rec.interval === 1) return "monthly";
-  if (rec.frequency === "yearly" && rec.interval === 1) return "yearly";
-  return "custom";
-}
-
 function TodoTaskDetailInner({ task }: { task: TodoTask }) {
   const router = useRouter();
   const todayIso = useTodayIsoDate() ?? "";
@@ -197,12 +186,22 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
   const newLabelId = useId();
 
   const [draftTitle, setDraftTitle] = useState(task.title);
+  const [dismissedTitleSpans, setDismissedTitleSpans] = useState<
+    DismissedTokenSpan[]
+  >(() => {
+    if (!task.title.trim()) return [];
+    return parseTodoQuickInput(task.title, todayIso, projects, {
+      sections,
+      currentProjectId: task.projectId,
+    }).tokens.map((t) => ({ start: t.start, end: t.end, text: t.text }));
+  });
   const [draftDescription, setDraftDescription] = useState(
     task.description ?? ""
   );
   const [addingSubtask, setAddingSubtask] = useState(false);
   const [commentText, setCommentText] = useState("");
   const [labelInput, setLabelInput] = useState("");
+  const [taskLinkCopied, setTaskLinkCopied] = useState(false);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -248,19 +247,137 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
     return map;
   }, [labels]);
 
-  const commitTitle = () => {
-    const clean = draftTitle.trim();
-    if (!clean) {
-      setDraftTitle(task.title);
-      return;
-    }
-    if (clean !== task.title) {
-      updateTask(task.id, { title: clean });
-    }
+  const parsedTitle = useMemo(() => {
+    if (!draftTitle.trim()) return null;
+    return parseTodoQuickInput(draftTitle, todayIso, projects, {
+      ignoredSpans: dismissedTitleSpans,
+      sections,
+      currentProjectId: task.projectId,
+    });
+  }, [dismissedTitleSpans, draftTitle, projects, sections, task.projectId, todayIso]);
+
+  const titleInputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const titleEl = titleInputRef.current;
+    const onTitleLink = (event: Event) => {
+      const next = (event as CustomEvent<{ value?: string }>).detail?.value;
+      if (typeof next === "string" && next.trim()) {
+        updateTask(task.id, { title: next.trim() });
+      }
+    };
+    titleEl?.addEventListener("maa-link-applied", onTitleLink);
+    return () => {
+      titleEl?.removeEventListener("maa-link-applied", onTitleLink);
+    };
+  }, [task.id, updateTask]);
+
+  const handleDraftTitleChange = (nextValue: string) => {
+    setDismissedTitleSpans((prev) =>
+      adjustDismissedSpans(draftTitle, nextValue, prev)
+    );
+    setDraftTitle(nextValue);
   };
 
-  const commitDescription = () => {
-    const clean = draftDescription.trim();
+  const handleDismissTitleToken = (token: ParsedQuickTodoToken) => {
+    setDismissedTitleSpans((prev) => [
+      ...prev,
+      { start: token.start, end: token.end, text: token.text },
+    ]);
+  };
+
+  const commitTitle = () => {
+    const cleanRaw = draftTitle.trim();
+    if (!cleanRaw) {
+      setDraftTitle(task.title);
+      setDismissedTitleSpans(
+        task.title.trim()
+          ? parseTodoQuickInput(task.title, todayIso, projects, {
+              sections,
+              currentProjectId: task.projectId,
+            }).tokens.map((t) => ({ start: t.start, end: t.end, text: t.text }))
+          : []
+      );
+      return;
+    }
+
+    const parsed = parseTodoQuickInput(draftTitle, todayIso, projects, {
+      ignoredSpans: dismissedTitleSpans,
+      sections,
+      currentProjectId: task.projectId,
+    });
+    const finalTitle = (parsed.cleanedTitle || cleanRaw).trim();
+    const patch: TaskPatch = {};
+
+    if (finalTitle !== task.title) {
+      patch.title = finalTitle;
+    }
+    if (parsed.priority && parsed.priority !== task.priority) {
+      patch.priority = parsed.priority;
+    }
+    const resolvedDueDate =
+      parsed.dueDate && (!parsed.dueDateInferred || !task.dueDate)
+        ? parsed.dueDate
+        : undefined;
+    if (resolvedDueDate && resolvedDueDate !== task.dueDate) {
+      patch.dueDate = resolvedDueDate;
+    }
+    if (parsed.dueTime && parsed.dueTime !== task.dueTime) {
+      patch.dueTime = parsed.dueTime;
+    }
+    if (
+      parsed.recurrence &&
+      !areRecurrencesEqual(parsed.recurrence, task.recurrence)
+    ) {
+      patch.recurrence = parsed.recurrence;
+    }
+    if (
+      parsed.projectId !== undefined &&
+      !task.parentId &&
+      parsed.projectId !== task.projectId
+    ) {
+      patch.projectId = parsed.projectId;
+    }
+    if (
+      parsed.sectionId &&
+      !task.parentId &&
+      parsed.sectionId !== task.sectionId
+    ) {
+      patch.sectionId = parsed.sectionId;
+    }
+    if (parsed.labels.length > 0) {
+      for (const lbl of parsed.labels) {
+        upsertLabel(lbl, "blue");
+      }
+      const merged = Array.from(new Set([...task.labels, ...parsed.labels]));
+      if (merged.length !== task.labels.length) {
+        patch.labels = merged;
+      }
+    }
+
+    if (Object.keys(patch).length > 0) {
+      updateTask(task.id, patch);
+    }
+
+    setDraftTitle(finalTitle);
+    const remainingTokens = finalTitle
+      ? parseTodoQuickInput(finalTitle, todayIso, projects, {
+          sections,
+          currentProjectId:
+            patch.projectId !== undefined ? patch.projectId : task.projectId,
+        }).tokens
+      : [];
+    setDismissedTitleSpans(
+      remainingTokens.map((t) => ({
+        start: t.start,
+        end: t.end,
+        text: t.text,
+      }))
+    );
+  };
+
+  const commitDescription = (nextValue?: string) => {
+    const clean = (nextValue ?? draftDescription).trim();
     if (clean !== (task.description ?? "").trim()) {
       updateTask(task.id, { description: clean || undefined });
     }
@@ -299,6 +416,7 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
   return (
     <dialog
       ref={dialogRef}
+      data-mention-context="todos"
       aria-labelledby={titleId}
       {...({ closedby: "any" } as Record<string, string>)}
       onClose={closeTaskModal}
@@ -314,7 +432,7 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
                 closeTaskModal();
                 router.push(
                   project
-                    ? `/todos/project/${encodeURIComponent(project.id)}`
+                    ? buildTodoProjectSlugHref(project)
                     : "/todos/inbox"
                 );
               }}
@@ -322,9 +440,12 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
             >
               {project ? (
                 project.icon ? (
-                  <span aria-hidden="true" className="leading-none">
-                    {project.icon}
-                  </span>
+                  <ItemIcon
+                    icon={project.icon}
+                    imageClassName="size-3.5 rounded-sm"
+                    textClassName="leading-none"
+                    compactTextClassName="text-[10px] font-semibold leading-none"
+                  />
                 ) : (
                   <span
                     aria-hidden="true"
@@ -356,14 +477,45 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
             )}
           </div>
 
-          <button
-            type="button"
-            aria-label="Close task details"
-            onClick={closeTaskModal}
-            className="inline-flex size-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
-          >
-            <Icon name="x" className="size-4" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              aria-label="Copy task link"
+              title={taskLinkCopied ? "Copied task link" : "Copy task link"}
+              onClick={async () => {
+                const taskSection = task.sectionId
+                  ? projectSections.find((s) => s.id === task.sectionId)
+                  : undefined;
+                const href = buildTodoTaskHref(task, project, taskSection);
+                const url = `${window.location.origin}${href}`;
+                try {
+                  await navigator.clipboard.writeText(url);
+                  setTaskLinkCopied(true);
+                  window.setTimeout(() => setTaskLinkCopied(false), 1800);
+                } catch {
+                  // Ignore clipboard permission errors
+                }
+              }}
+              className={`inline-flex size-8 items-center justify-center rounded-md transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary ${
+                taskLinkCopied
+                  ? "text-success"
+                  : "text-muted hover:text-foreground"
+              }`}
+            >
+              <Icon
+                name={taskLinkCopied ? "check-circle" : "link"}
+                className="size-4"
+              />
+            </button>
+            <button
+              type="button"
+              aria-label="Close task details"
+              onClick={closeTaskModal}
+              className="inline-flex size-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              <Icon name="x" className="size-4" />
+            </button>
+          </div>
         </div>
 
         {/* Two-column body */}
@@ -390,37 +542,52 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
                 <label htmlFor={titleId} className="sr-only">
                   Task title
                 </label>
-                <input
+                <SmartTaskTitleInput
+                  inputRef={titleInputRef}
                   id={titleId}
-                  type="text"
                   value={draftTitle}
-                  onChange={(e) => setDraftTitle(e.target.value)}
-                  onBlur={commitTitle}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      commitTitle();
-                      e.currentTarget.blur();
+                  tokens={parsedTitle?.tokens ?? []}
+                  taskProjectId={task.projectId}
+                  canMoveProject={!task.parentId}
+                  onMentionMove={(move) => {
+                    if ("sectionId" in move && !task.parentId) {
+                      updateTask(task.id, { sectionId: move.sectionId ?? null });
+                    } else if ("projectId" in move && !task.parentId) {
+                      updateTask(task.id, {
+                        projectId: move.projectId ?? null,
+                        sectionId: null,
+                      });
                     }
                   }}
-                  className={`w-full rounded-md bg-transparent px-1 py-0.5 text-lg font-semibold focus-visible:outline-2 focus-visible:outline-primary ${
-                    task.completed
-                      ? "text-muted line-through"
-                      : "text-foreground"
-                  }`}
+                  onChange={handleDraftTitleChange}
+                  onDismissToken={handleDismissTitleToken}
+                  onSubmit={() => {
+                    commitTitle();
+                    titleInputRef.current?.blur();
+                  }}
+                  onBlur={commitTitle}
+                  className="rounded-md px-1.5 py-0.5 text-lg leading-8 font-semibold focus-visible:outline-2 focus-visible:outline-primary"
+                  textareaClassName={
+                    task.completed ? "text-muted line-through" : "text-foreground"
+                  }
+                />
+                <InlineLinkChips
+                  text={draftTitle}
+                  onBeforeNavigate={closeTaskModal}
                 />
 
                 <label htmlFor={descId} className="sr-only">
                   Task description
                 </label>
-                <textarea
+                <RichDescriptionEditor
                   id={descId}
-                  rows={2}
+                  ariaLabel="Task description"
                   value={draftDescription}
-                  onChange={(e) => setDraftDescription(e.target.value)}
-                  onBlur={commitDescription}
-                  placeholder="Add description…"
-                  className="auto-fit-textarea w-full rounded-md bg-transparent px-1 py-0.5 text-sm text-muted placeholder:text-muted/60 focus-visible:outline-2 focus-visible:outline-primary"
+                  onChange={setDraftDescription}
+                  onCommit={(next) => commitDescription(next)}
+                  onBeforeNavigate={closeTaskModal}
+                  placeholder="Description"
+                  className="min-h-12 w-full rounded-md bg-transparent px-1 py-0.5 text-sm text-muted focus-within:outline-2 focus-within:outline-primary"
                 />
               </div>
             </div>
@@ -470,17 +637,26 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
                               className="todo-checkbox text-sm"
                             />
                           </label>
-                          <button
-                            type="button"
-                            onClick={() => openTaskModal(sub.id)}
-                            className={`min-w-0 flex-1 truncate text-start text-xs hover:text-primary ${
-                              sub.completed
-                                ? "text-muted line-through"
-                                : "text-foreground"
-                            }`}
-                          >
-                            {sub.title}
-                          </button>
+                          <div className="relative min-w-0 flex-1">
+                            <button
+                              type="button"
+                              aria-label={`Open sub-task "${stripMarkdownLinks(sub.title)}"`}
+                              onClick={() => openTaskModal(sub.id)}
+                              className="absolute inset-0 rounded focus-visible:outline-2 focus-visible:outline-primary"
+                            />
+                            <span
+                              className={`pointer-events-none relative block truncate text-start text-xs hover:text-primary ${
+                                sub.completed
+                                  ? "text-muted line-through"
+                                  : "text-foreground"
+                              }`}
+                            >
+                              <RichLinkText
+                                text={sub.title}
+                                onBeforeNavigate={closeTaskModal}
+                              />
+                            </span>
+                          </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
                           {subDue && (
@@ -533,7 +709,10 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
                     >
                       <div className="min-w-0 flex-1">
                         <p className="whitespace-pre-wrap text-foreground">
-                          {c.text}
+                          <RichLinkText
+                            text={c.text}
+                            onBeforeNavigate={closeTaskModal}
+                          />
                         </p>
                         <p className="mt-1 text-[10px] text-muted">
                           {c.createdAt.slice(0, 10)}
@@ -559,6 +738,7 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
                 <input
                   id={commentInputId}
                   type="text"
+                  data-linkable="markdown"
                   value={commentText}
                   onChange={(e) => setCommentText(e.target.value)}
                   placeholder="Write a comment…"
@@ -638,11 +818,19 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
                 <span className="text-[11px] font-semibold tracking-wider text-muted uppercase">
                   Due date
                 </span>
-                {dueInfo && (
-                  <span className="text-[11px] font-medium text-foreground">
-                    {dueInfo.label}
-                  </span>
-                )}
+                <div className="flex items-center gap-1.5 text-[11px]">
+                  {dueInfo && (
+                    <span className="font-medium text-foreground">
+                      {dueInfo.label}
+                    </span>
+                  )}
+                  {task.recurrence && (
+                    <span className="inline-flex items-center gap-0.5 font-medium text-primary">
+                      <Icon name="repeat" className="size-3" />
+                      {formatRecurrenceLabel(task.recurrence)}
+                    </span>
+                  )}
+                </div>
               </div>
 
               {todayIso && (
@@ -709,36 +897,23 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
                 />
               </div>
 
-              <select
-                aria-label="Repeat schedule"
-                value={getRecurrenceOptionId(task.recurrence)}
-                onChange={(e) => {
-                  const preset = RECURRENCE_OPTIONS.find(
-                    (o) => o.id === e.target.value
-                  );
-                  if (preset?.value && !task.dueDate && todayIso) {
+              <TodoRecurrenceControl
+                value={task.recurrence}
+                surfaceClassName="bg-canvas"
+                onChange={(nextRec) => {
+                  if (nextRec && !task.dueDate && todayIso) {
                     updateTask(task.id, {
-                      dueDate: todayIso,
-                      recurrence: preset.value,
+                      dueDate: getDefaultDueDateForRecurrence(
+                        nextRec,
+                        todayIso
+                      ),
+                      recurrence: nextRec,
                     });
                   } else {
-                    updateTask(task.id, { recurrence: preset?.value });
+                    updateTask(task.id, { recurrence: nextRec });
                   }
                 }}
-                className="h-8 w-full rounded-md border border-border bg-canvas px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-primary"
-              >
-                {RECURRENCE_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-                {getRecurrenceOptionId(task.recurrence) === "custom" &&
-                  task.recurrence && (
-                    <option value="custom">
-                      {formatRecurrenceLabel(task.recurrence)}
-                    </option>
-                  )}
-              </select>
+              />
             </div>
 
             {/* Priority */}
@@ -952,7 +1127,7 @@ function TodoProjectDialogInner({
       viewLayout,
     });
     closeProjectDialog();
-    router.push(`/todos/project/${encodeURIComponent(created.id)}`);
+    router.push(buildTodoProjectSlugHref(created));
   };
 
   const handleKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -966,6 +1141,7 @@ function TodoProjectDialogInner({
   return (
     <dialog
       ref={dialogRef}
+      data-mention-context="todos"
       aria-labelledby={titleId}
       {...({ closedby: "any" } as Record<string, string>)}
       onClose={closeProjectDialog}
@@ -1005,7 +1181,12 @@ function TodoProjectDialogInner({
                   className="inline-flex size-9 items-center justify-center rounded-md border border-border bg-canvas text-base hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary"
                 >
                   {icon ? (
-                    <span>{icon}</span>
+                    <ItemIcon
+                      icon={icon}
+                      imageClassName="size-5 rounded"
+                      textClassName="leading-none"
+                      compactTextClassName="text-xs font-bold leading-none"
+                    />
                   ) : (
                     <span
                       className="inline-flex items-center"
@@ -1336,21 +1517,92 @@ function TodoToastHost({ suppressed }: { suppressed: boolean }) {
 /** Hosts global Todos keyboard shortcuts ('Q' Quick Add), task/project dialogs, and Undo toast notifications. */
 export function TodoDialogsHost() {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const { settingsOpen } = useAgent();
   const {
+    hydrated,
+    getTask,
     quickAddRequest,
     activeTaskModalId,
     projectDialogRequest,
     openQuickAdd,
+    openTaskModal,
+    closeTaskModal,
   } = useTodos();
 
   const isTodosRoute =
     pathname === "/todos" || pathname.startsWith("/todos/");
-  const activeProjectId = pathname.startsWith("/todos/project/")
-    ? decodeURIComponent(
-        pathname.slice("/todos/project/".length).split("/")[0] ?? ""
-      )
-    : null;
+  const activeProjectId = extractTodoProjectIdFromPathname(pathname);
+
+  const rawTaskParam = searchParams.get("task");
+  const urlTaskId = rawTaskParam ? extractEntityId(rawTaskParam) || null : null;
+  const activeModalTask = activeTaskModalId ? getTask(activeTaskModalId) : undefined;
+  const prevUrlTaskIdRef = useRef<string | null | undefined>(undefined);
+  const prevModalTaskIdRef = useRef<string | null>(null);
+
+  // Sync URL `?task=<slug>-<id>` -> open/close Task Detail Modal on load, deep-link, or Back/Forward.
+  useEffect(() => {
+    if (!hydrated) return;
+    if (prevUrlTaskIdRef.current === urlTaskId) return;
+    prevUrlTaskIdRef.current = urlTaskId;
+
+    if (urlTaskId) {
+      if (activeTaskModalId !== urlTaskId && getTask(urlTaskId)) {
+        openTaskModal(urlTaskId);
+      }
+    } else if (activeTaskModalId !== null && isTodosRoute) {
+      closeTaskModal();
+    }
+  }, [
+    activeTaskModalId,
+    closeTaskModal,
+    getTask,
+    hydrated,
+    isTodosRoute,
+    openTaskModal,
+    urlTaskId,
+  ]);
+
+  // Sync open Task Detail Modal -> URL `?task=<task-slug>-<taskId>` on Todos routes.
+  useEffect(() => {
+    if (!hydrated) return;
+
+    const applyUrlSync = () => {
+      const nextParams = new URLSearchParams(window.location.search);
+      if (activeModalTask && isTodosRoute) {
+        const nextTaskSeg = formatSlugId(
+          activeModalTask.title,
+          activeModalTask.id,
+          "untitled-task"
+        );
+        if (nextParams.get("task") === nextTaskSeg) return;
+        nextParams.set("task", nextTaskSeg);
+        prevUrlTaskIdRef.current = activeModalTask.id;
+      } else if (!activeModalTask) {
+        if (!nextParams.has("task")) return;
+        nextParams.delete("task");
+        prevUrlTaskIdRef.current = null;
+      } else {
+        return;
+      }
+
+      const qs = nextParams.toString();
+      const nextRelative = `${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`;
+      window.history.replaceState(null, "", nextRelative);
+    };
+
+    const currentModalId = activeModalTask?.id ?? null;
+    const modalSwitched = prevModalTaskIdRef.current !== currentModalId;
+    prevModalTaskIdRef.current = currentModalId;
+
+    if (modalSwitched) {
+      applyUrlSync();
+      return;
+    }
+
+    const timer = window.setTimeout(applyUrlSync, 250);
+    return () => window.clearTimeout(timer);
+  }, [activeModalTask, hydrated, isTodosRoute]);
 
   const anyModalOpen =
     quickAddRequest !== null ||

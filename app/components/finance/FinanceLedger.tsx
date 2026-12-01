@@ -1,8 +1,15 @@
 "use client";
 
-import { type ReactNode, useId, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { Icon } from "../../assets/icons";
+import { extractEntityId } from "../../lib/entity-urls";
 import { useFinance } from "../../lib/finance-store";
+import { stripMarkdownLinks } from "../../lib/inline-links";
+import { markdownToPreviewText } from "../../lib/rich-markdown";
+import { ItemIcon } from "../ItemIcon";
+import { RichLinkText } from "../RichLinkText";
+import { openWorkspaceSearch } from "../WorkspaceSearchDialog";
 import { DuePanel } from "./DuePanel";
 import { RecurringPanel } from "./RecurringPanel";
 import {
@@ -120,7 +127,22 @@ export function FinanceLedger({
 }: FinanceLedgerProps) {
   const searchId = useId();
   const searchHintId = useId();
+  const searchParams = useSearchParams();
+  const rawTxParam = searchParams.get("tx");
+  const focusedTxId = rawTxParam ? extractEntityId(rawTxParam) || null : null;
   const { accounts, getAccount, openTransactionDialog } = useFinance();
+
+  useEffect(() => {
+    if (!focusedTxId) return;
+    const escaped =
+      typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape(focusedTxId)
+        : focusedTxId;
+    const targetEl = document.querySelector<HTMLElement>(
+      `[data-tx-id="${escaped}"]`
+    );
+    targetEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [focusedTxId]);
 
   const [period, setPeriod] = useState<{ id: FinancePeriod; from: string | null }>({
     id: "all",
@@ -282,18 +304,29 @@ export function FinanceLedger({
                       const net = transactionNet(tx);
                       const account = getAccount(tx.accountId);
                       const late = wasRecordedLate(tx);
+                      const plainName =
+                        stripMarkdownLinks(tx.name) || "Untitled transaction";
+                      const isFocusedTx = focusedTxId === tx.id;
                       return (
-                        <li key={tx.id}>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              openTransactionDialog({ mode: "edit", transaction: tx })
-                            }
-                            className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-start transition-colors hover:bg-secondary/70 focus-visible:outline-2 focus-visible:outline-primary"
+                        <li key={tx.id} data-tx-id={tx.id}>
+                          <div
+                            className={`relative flex w-full items-center gap-3 rounded-lg px-2 py-2 text-start transition-colors hover:bg-secondary/70 ${
+                              isFocusedTx
+                                ? "bg-primary/5 ring-2 ring-primary/60"
+                                : ""
+                            }`}
                           >
+                            <button
+                              type="button"
+                              aria-label={`Edit transaction ${plainName}`}
+                              onClick={() =>
+                                openTransactionDialog({ mode: "edit", transaction: tx })
+                              }
+                              className="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:outline-primary"
+                            />
                             <span
                               aria-hidden="true"
-                              className={`inline-flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${
+                              className={`pointer-events-none relative inline-flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${
                                 tx.kind === "income"
                                   ? "bg-success/15 text-success"
                                   : "bg-danger/15 text-danger"
@@ -301,10 +334,14 @@ export function FinanceLedger({
                             >
                               {tx.kind === "income" ? "+" : "−"}
                             </span>
-                            <span className="min-w-0 flex-1">
+                            <span className="pointer-events-none relative min-w-0 flex-1">
                               <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
                                 <span className="truncate text-sm font-medium text-foreground">
-                                  {tx.name || "Untitled transaction"}
+                                  {tx.name ? (
+                                    <RichLinkText text={tx.name} />
+                                  ) : (
+                                    "Untitled transaction"
+                                  )}
                                 </span>
                                 {tx.recurringId && (
                                   <Icon
@@ -314,12 +351,19 @@ export function FinanceLedger({
                                   />
                                 )}
                                 {tx.tags.map((tag) => (
-                                  <span
+                                  <button
                                     key={tag}
-                                    className="shrink-0 rounded-full bg-primary/10 px-1.5 text-[10px] font-medium text-primary"
+                                    type="button"
+                                    title={`Search #${tag} across workspace`}
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      openWorkspaceSearch(`#${tag}`);
+                                    }}
+                                    className="pointer-events-auto relative z-10 shrink-0 rounded-full bg-primary/10 px-1.5 text-[10px] font-medium text-primary transition-colors hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-primary"
                                   >
                                     #{tag}
-                                  </span>
+                                  </button>
                                 ))}
                               </span>
                               <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted">
@@ -327,9 +371,16 @@ export function FinanceLedger({
                                 {showAccount && (
                                   <>
                                     <span aria-hidden="true">·</span>
-                                    <span className="truncate">
-                                      {account?.icon ? `${account.icon} ` : ""}
-                                      {accountDisplayName(account)}
+                                    <span className="inline-flex min-w-0 items-center gap-1 truncate">
+                                      <ItemIcon
+                                        icon={account?.icon}
+                                        imageClassName="size-3.5 rounded-sm"
+                                        textClassName="leading-none"
+                                        compactTextClassName="text-[10px] font-semibold leading-none"
+                                      />
+                                      <span className="truncate">
+                                        {accountDisplayName(account)}
+                                      </span>
                                     </span>
                                   </>
                                 )}
@@ -344,12 +395,16 @@ export function FinanceLedger({
                                 {tx.note && (
                                   <>
                                     <span aria-hidden="true">·</span>
-                                    <span className="truncate">{tx.note}</span>
+                                    <span className="truncate">
+                                      <RichLinkText
+                                        text={markdownToPreviewText(tx.note)}
+                                      />
+                                    </span>
                                   </>
                                 )}
                               </span>
                             </span>
-                            <span className="shrink-0 text-end">
+                            <span className="pointer-events-none relative shrink-0 text-end">
                               <span
                                 className={`block text-sm font-semibold tabular-nums ${
                                   net > 0 ? "text-success" : net < 0 ? "text-danger" : "text-foreground"
@@ -363,7 +418,7 @@ export function FinanceLedger({
                                 </span>
                               )}
                             </span>
-                          </button>
+                          </div>
                         </li>
                       );
                     })}

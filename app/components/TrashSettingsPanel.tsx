@@ -8,6 +8,7 @@ import { blockToText, type Doc } from "../lib/docs-utils";
 import { useFinance } from "../lib/finance-store";
 import { useTodos } from "../lib/todos-store";
 import { FinanceTrashList } from "./finance/FinanceTrashList";
+import { ItemIcon } from "./ItemIcon";
 import { TodoTrashList } from "./todos/TodoTrashList";
 
 interface TrashSettingsPanelProps {
@@ -336,11 +337,13 @@ export function TrashSettingsPanel({ onFeedback }: TrashSettingsPanelProps) {
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       {doc.icon ? (
-                        <span
-                          aria-hidden="true"
-                          className="inline-flex size-4 shrink-0 items-center justify-center text-sm leading-none"
-                        >
-                          {doc.icon}
+                        <span className="inline-flex size-4 shrink-0 items-center justify-center text-sm leading-none">
+                          <ItemIcon
+                            icon={doc.icon}
+                            imageClassName="size-4 rounded-sm"
+                            textClassName="leading-none"
+                            compactTextClassName="text-[10px] font-semibold leading-none"
+                          />
                         </span>
                       ) : (
                         <Icon

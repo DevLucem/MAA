@@ -6,22 +6,27 @@ import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { Icon } from "../../assets/icons";
 import { getNotionBlockColorClass } from "../../lib/database-types";
 import { useDocs } from "../../lib/docs-store";
+import { buildDocHref } from "../../lib/entity-urls";
 import { useSidePeek } from "../../lib/side-peek-store";
 import {
   type BlockType,
   type DocBlock,
   htmlToPlainText,
   isSafeHref,
+  type RoutineConfig,
   sanitizeInlineHtml,
   type TodoEmbedConfig,
 } from "../../lib/docs-utils";
+import { isInternalAppHref } from "../../lib/inline-links";
 import { parseSyncClipboardToken } from "../../lib/synced-blocks";
 import {
   type ParsedTodoEmbedLink,
   parseTodoEmbedLink,
 } from "../../lib/todos-utils";
 import { InlineDatabaseBlock } from "../InlineDatabaseBlock";
+import { ItemIcon } from "../ItemIcon";
 import { PageItemMenu } from "../PageItemMenu";
+import { InlineRoutineBlock } from "../todos/InlineRoutineBlock";
 import { InlineTodoEmbedBlock } from "../todos/InlineTodoEmbedBlock";
 import { isImeConfirming } from "./block-tree";
 import {
@@ -51,7 +56,17 @@ export interface EditableBlockProps {
     config: TodoEmbedConfig,
     label?: string
   ) => void;
-  onConvertBlock: (id: string, type: BlockType, content?: string) => void;
+  onUpdateRoutine?: (
+    id: string,
+    config: RoutineConfig,
+    label?: string
+  ) => void;
+  onConvertBlock: (
+    id: string,
+    type: BlockType,
+    content?: string,
+    startNumber?: number
+  ) => void;
   onIndentBlock: (id: string, delta: 1 | -1) => void;
   onToggleTodo: (id: string) => void;
   onInsertAfter: (id: string, type?: BlockType) => void;
@@ -108,6 +123,7 @@ function getHandlePositionClasses(
       desktopOffset = "sm:top-0.5";
       break;
     case "todo-embed":
+    case "routine":
       inlineOffset = "mt-4";
       desktopOffset = "sm:top-4";
       break;
@@ -148,6 +164,7 @@ export function EditableBlock({
   onChangeContent,
   onUpdateBookmark,
   onUpdateTodoEmbed,
+  onUpdateRoutine,
   onConvertBlock,
   onIndentBlock,
   onToggleTodo,
@@ -166,6 +183,7 @@ export function EditableBlock({
   const { peek } = useSidePeek();
   const editableRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<HTMLButtonElement>(null);
+  const shiftEnterRef = useRef(false);
   const [bookmarkUrlDraft, setBookmarkUrlDraft] = useState(block.url ?? "");
   const [bookmarkLabelDraft, setBookmarkLabelDraft] = useState(
     htmlToPlainText(block.content)
@@ -195,24 +213,72 @@ export function EditableBlock({
     }
   }, [block.content, block.type, syncToken]);
 
+  const handleBeforeInput = (event: React.FormEvent<HTMLDivElement>) => {
+    if (block.type === "code") return;
+    const native = event.nativeEvent as InputEvent;
+    const inputType = native.inputType;
+    if (
+      inputType === "insertParagraph" ||
+      (inputType === "insertLineBreak" && !shiftEnterRef.current) ||
+      (inputType === "insertText" &&
+        (native.data === "\n" || native.data === "\r"))
+    ) {
+      event.preventDefault();
+    }
+    shiftEnterRef.current = false;
+  };
+
   const handleInput = () => {
     const el = editableRef.current;
     if (!el) return;
 
     const rawText = el.textContent ?? "";
     if (
-      el.innerHTML === "<br>" ||
-      (el.innerHTML === "\n" && block.type !== "code")
+      block.type !== "code" &&
+      (el.innerHTML === "<br>" ||
+        el.innerHTML === "\n" ||
+        (rawText.length === 0 && !el.querySelector("a, img")))
     ) {
       el.innerHTML = "";
     }
 
     if (block.type === "paragraph") {
       for (const shortcut of MARKDOWN_SHORTCUTS) {
-        if (shortcut.pattern.test(rawText)) {
-          el.innerHTML = "";
+        const match = shortcut.pattern.exec(rawText);
+        if (match) {
+          let nextHtml = "";
+          let startNumber: number | undefined;
+          if (shortcut.type === "numbered") {
+            const parsed = Number.parseInt(match[0], 10);
+            if (Number.isFinite(parsed) && parsed > 1) {
+              startNumber = parsed;
+            }
+          }
+          if (shortcut.type !== "divider" && shortcut.type !== "code") {
+            let remaining = match[0].length;
+            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            let textNode = walker.nextNode() as Text | null;
+            while (textNode && remaining > 0) {
+              const len = textNode.data.length;
+              if (len <= remaining) {
+                textNode.data = "";
+                remaining -= len;
+              } else {
+                textNode.data = textNode.data.slice(remaining);
+                remaining = 0;
+              }
+              textNode = walker.nextNode() as Text | null;
+            }
+            nextHtml = sanitizeInlineHtml(el.innerHTML).replace(
+              /^(?:<br\s*\/?>)+/i,
+              ""
+            );
+            el.innerHTML = nextHtml;
+          } else {
+            el.innerHTML = "";
+          }
           onSlashQuery(null, "");
-          onConvertBlock(block.id, shortcut.type, "");
+          onConvertBlock(block.id, shortcut.type, nextHtml, startNumber);
           return;
         }
       }
@@ -228,8 +294,25 @@ export function EditableBlock({
       onSlashQuery(null, "");
     }
 
-    const nextContent =
+    let nextContent =
       block.type === "code" ? rawText : sanitizeInlineHtml(el.innerHTML);
+    if (block.type !== "code" && el.querySelector("div")) {
+      nextContent = nextContent.replace(/^(?:<br\s*\/?>)+/i, "");
+      el.innerHTML = nextContent;
+      const sel = window.getSelection();
+      if (sel) {
+        const range = document.createRange();
+        if (el.childNodes.length === 0) {
+          range.setStart(el, 0);
+          range.collapse(true);
+        } else {
+          range.selectNodeContents(el);
+          range.collapse(false);
+        }
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+    }
     onChangeContent(block.id, nextContent);
   };
 
@@ -273,9 +356,13 @@ export function EditableBlock({
       }
 
       if (!event.shiftKey) {
+        shiftEnterRef.current = false;
         event.preventDefault();
         const isEmpty = (editableRef.current?.textContent ?? "").length === 0;
         if (isEmpty && block.type !== "paragraph") {
+          if (editableRef.current) {
+            editableRef.current.innerHTML = "";
+          }
           onConvertBlock(block.id, "paragraph", "");
           return;
         }
@@ -286,6 +373,8 @@ export function EditableBlock({
             ? block.type
             : "paragraph";
         onInsertAfter(block.id, nextType);
+      } else {
+        shiftEnterRef.current = true;
       }
       return;
     }
@@ -355,12 +444,13 @@ export function EditableBlock({
   };
 
   const handleContentClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (window.getSelection()?.toString()) return;
     const anchor = (event.target as HTMLElement | null)?.closest("a");
     if (!anchor) return;
     const href = anchor.getAttribute("href");
     if (!href || !isSafeHref(href)) return;
     event.preventDefault();
-    if (href.startsWith("/docs/") || href.startsWith("/todos/")) {
+    if (isInternalAppHref(href)) {
       onNavigateInternal(href);
     } else {
       window.open(href, "_blank", "noopener,noreferrer");
@@ -473,6 +563,27 @@ export function EditableBlock({
     );
   }
 
+  if (block.type === "routine") {
+    return (
+      <div
+        onDragOver={(e) => onDragOverBlock(block.id, e)}
+        onDrop={(e) => onDropOnBlock(block.id, e)}
+        className={`group relative my-5 flex items-start gap-1.5 ${
+          isDropTarget ? "border-t-2 border-primary" : ""
+        }`}
+      >
+        {handleButton}
+        <div className="min-w-0 flex-1">
+          <InlineRoutineBlock
+            config={block.routine}
+            label={htmlToPlainText(block.content)}
+            onUpdate={(cfg, label) => onUpdateRoutine?.(block.id, cfg, label)}
+          />
+        </div>
+      </div>
+    );
+  }
+
   if (block.type === "page-link") {
     const linked = block.linkedDocId ? getDoc(block.linkedDocId) : undefined;
     // Sub-pages moved to Trash disappear from the parent page until restored.
@@ -513,18 +624,18 @@ export function EditableBlock({
             }`}
           >
             <Link
-              href={`/docs/${block.linkedDocId}`}
+              href={buildDocHref({ id: block.linkedDocId, title: label })}
               onDragStart={(e) => onDragStartBlock(block.id, e)}
               onDragEnd={onDragEndBlock}
               className="inline-flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm font-medium text-foreground underline decoration-border underline-offset-4 transition-colors hover:decoration-primary focus-visible:outline-2 focus-visible:outline-primary"
             >
               {linked?.icon ? (
-                <span
-                  aria-hidden="true"
-                  className="shrink-0 text-base leading-none"
-                >
-                  {linked.icon}
-                </span>
+                <ItemIcon
+                  icon={linked.icon}
+                  imageClassName="size-4 rounded-sm"
+                  textClassName="text-base leading-none"
+                  compactTextClassName="text-[10px] font-semibold leading-none"
+                />
               ) : (
                 <Icon name="document" className="size-4 shrink-0 text-muted" />
               )}
@@ -647,7 +758,9 @@ export function EditableBlock({
             contentEditable
             suppressContentEditableWarning
             data-block-id={block.id}
+            data-linkable="rich"
             data-placeholder={BLOCK_PLACEHOLDERS.callout}
+            onBeforeInput={handleBeforeInput}
             onInput={handleInput}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
@@ -689,8 +802,10 @@ export function EditableBlock({
         {block.type === "bullet" && (
           <span
             aria-hidden="true"
-            className="mt-2.5 size-1.5 shrink-0 rounded-full bg-foreground"
-          />
+            className="inline-flex h-7 min-w-5 shrink-0 items-center justify-end pe-1 select-none"
+          >
+            <span className="size-1.5 rounded-full bg-foreground" />
+          </span>
         )}
 
         {block.type === "numbered" && (
@@ -717,7 +832,9 @@ export function EditableBlock({
           contentEditable
           suppressContentEditableWarning
           data-block-id={block.id}
+          data-linkable={block.type === "code" ? undefined : "rich"}
           data-placeholder={BLOCK_PLACEHOLDERS[block.type] ?? ""}
+          onBeforeInput={handleBeforeInput}
           onInput={handleInput}
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}

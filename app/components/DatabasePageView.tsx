@@ -1,24 +1,50 @@
 "use client";
 
 import Link from "next/link";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import {
+  useParams,
+  usePathname,
+  useRouter,
+  useSearchParams,
+} from "next/navigation";
 import { useRef, useState } from "react";
 import { Icon } from "../assets/icons";
 import { useDocs } from "../lib/docs-store";
+import {
+  buildDatabaseHref,
+  buildDocHref,
+  extractDatabaseIdFromPathname,
+  extractEntityId,
+} from "../lib/entity-urls";
+import { useCanonicalUrl } from "../lib/use-canonical-url";
 import { useDismissible } from "../lib/use-dismissible";
 import { IconPickerPopover } from "./IconPickerPopover";
+import { ItemIcon } from "./ItemIcon";
 import { InlineDatabaseBlock } from "./InlineDatabaseBlock";
 
 /** Full-page Notion-style database view backed by an InlineDatabase record. */
 export function DatabasePageView() {
   const params = useParams<{ dbId: string }>();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
   const { getDatabase, getDoc, updateDatabase, hydrated } = useDocs();
 
-  const dbId = params.dbId ? decodeURIComponent(params.dbId) : "";
+  const dbId =
+    extractDatabaseIdFromPathname(pathname) ??
+    extractEntityId(params.dbId ?? "");
   const db = getDatabase(dbId);
   const parentDoc = db ? getDoc(db.parentDocId) : undefined;
+
+  const rawViewParam = searchParams.get("view");
+  const requestedViewId = rawViewParam ? extractEntityId(rawViewParam) : undefined;
+  const activeViewObj = db
+    ? (db.views.find((v) => v.id === requestedViewId) ?? db.views[0])
+    : undefined;
+  const canonicalDbHref = db
+    ? buildDatabaseHref(db, rawViewParam ? activeViewObj : undefined)
+    : null;
+  useCanonicalUrl(db?.id, canonicalDbHref);
 
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const iconContainerRef = useRef<HTMLDivElement>(null);
@@ -62,17 +88,13 @@ export function DatabasePageView() {
     );
   }
 
-  const requestedViewId = searchParams.get("view") ?? undefined;
-  const controlledViewId =
-    requestedViewId && db.views.some((v) => v.id === requestedViewId)
-      ? requestedViewId
-      : db.views[0]?.id;
+  const controlledViewId = activeViewObj?.id;
 
   const handleSelectView = (viewId: string) => {
-    router.replace(
-      `/docs/db/${encodeURIComponent(db.id)}?view=${encodeURIComponent(viewId)}`,
-      { scroll: false }
-    );
+    const viewObj = db.views.find((v) => v.id === viewId);
+    router.replace(buildDatabaseHref(db, viewObj ?? viewId), {
+      scroll: false,
+    });
   };
 
   return (
@@ -95,13 +117,16 @@ export function DatabasePageView() {
 
           {parentDoc && (
             <Link
-              href={`/docs/${parentDoc.id}`}
+              href={buildDocHref(parentDoc)}
               className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium text-muted transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
             >
               {parentDoc.icon ? (
-                <span aria-hidden="true" className="text-xs leading-none">
-                  {parentDoc.icon}
-                </span>
+                <ItemIcon
+                  icon={parentDoc.icon}
+                  imageClassName="size-3.5 rounded-sm"
+                  textClassName="text-xs leading-none"
+                  compactTextClassName="text-[10px] font-semibold leading-none"
+                />
               ) : (
                 <Icon name="document" className="size-3.5 shrink-0" />
               )}
@@ -127,11 +152,13 @@ export function DatabasePageView() {
         <div className="flex items-center gap-3">
           {db.locked ? (
             <span className="inline-flex size-12 shrink-0 items-center justify-center rounded-xl text-4xl leading-none">
-              {db.icon ? (
-                <span aria-hidden="true">{db.icon}</span>
-              ) : (
-                <Icon name="database" className="size-8 text-muted" />
-              )}
+              <ItemIcon
+                icon={db.icon}
+                imageClassName="size-9 rounded-md"
+                textClassName="leading-none"
+                compactTextClassName="text-base font-bold leading-none"
+                fallback={<Icon name="database" className="size-8 text-muted" />}
+              />
             </span>
           ) : (
             <button
@@ -142,11 +169,13 @@ export function DatabasePageView() {
               onClick={() => setIconPickerOpen((prev) => !prev)}
               className="inline-flex size-12 shrink-0 items-center justify-center rounded-xl text-4xl leading-none transition-colors hover:bg-secondary/80 focus-visible:outline-2 focus-visible:outline-primary"
             >
-              {db.icon ? (
-                <span aria-hidden="true">{db.icon}</span>
-              ) : (
-                <Icon name="database" className="size-8 text-muted" />
-              )}
+              <ItemIcon
+                icon={db.icon}
+                imageClassName="size-9 rounded-md"
+                textClassName="leading-none"
+                compactTextClassName="text-base font-bold leading-none"
+                fallback={<Icon name="database" className="size-8 text-muted" />}
+              />
             </button>
           )}
 

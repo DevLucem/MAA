@@ -3,7 +3,12 @@
 import Link from "next/link";
 import { type DragEvent, useId, useMemo, useRef, useState } from "react";
 import { Icon } from "../../assets/icons";
+import { ItemIcon } from "../ItemIcon";
 import { NOTION_COLOR_PILL_CLASS } from "../../lib/database-types";
+import {
+  buildTodoProjectSlugHref,
+  buildTodoTaskHref,
+} from "../../lib/entity-urls";
 import { useTodos } from "../../lib/todos-store";
 import {
   addDaysIso,
@@ -18,6 +23,9 @@ import {
   type TodoTask,
 } from "../../lib/todos-utils";
 import { useDismissible } from "../../lib/use-dismissible";
+import { stripMarkdownLinks } from "../../lib/inline-links";
+import { markdownToPreviewText } from "../../lib/rich-markdown";
+import { RichLinkText } from "../RichLinkText";
 import { TodoTaskComposer } from "./TodoTaskComposer";
 
 export interface TodoTaskRowProps {
@@ -163,26 +171,28 @@ export function TodoTaskRow({
 
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => openTaskModal(task.id)}
-              className="min-w-0 flex-1 rounded text-start focus-visible:outline-2 focus-visible:outline-primary"
-            >
+            <div className="relative min-w-0 flex-1 rounded">
+              <button
+                type="button"
+                aria-label={`Open task "${stripMarkdownLinks(task.title)}"`}
+                onClick={() => openTaskModal(task.id)}
+                className="absolute inset-0 rounded focus-visible:outline-2 focus-visible:outline-primary"
+              />
               <span
-                className={`block text-sm leading-snug ${
+                className={`pointer-events-none relative block text-sm leading-snug ${
                   task.completed
                     ? "text-muted line-through"
                     : "font-normal text-foreground"
                 }`}
               >
-                {task.title}
+                <RichLinkText text={task.title} />
               </span>
               {task.description && (
-                <span className="mt-0.5 line-clamp-2 block text-xs text-muted">
-                  {task.description}
+                <span className="pointer-events-none relative mt-0.5 line-clamp-2 block text-xs text-muted">
+                  <RichLinkText text={markdownToPreviewText(task.description)} />
                 </span>
               )}
-            </button>
+            </div>
 
             {/* Quick hover/focus actions */}
             <div
@@ -417,6 +427,24 @@ export function TodoTaskRow({
 
                     <button
                       type="button"
+                      onClick={async () => {
+                        const href = buildTodoTaskHref(task, project, section);
+                        const url = `${window.location.origin}${href}`;
+                        try {
+                          await navigator.clipboard.writeText(url);
+                        } catch {
+                          // Ignore clipboard permission errors
+                        }
+                        setMoreMenuOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs text-foreground hover:bg-secondary"
+                    >
+                      <Icon name="link" className="size-3.5 text-muted" />
+                      Copy task link
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={() => {
                         duplicateTask(task.id);
                         setMoreMenuOpen(false);
@@ -519,16 +547,19 @@ export function TodoTaskRow({
                 <Link
                   href={
                     project
-                      ? `/todos/project/${encodeURIComponent(project.id)}`
+                      ? buildTodoProjectSlugHref(project)
                       : "/todos/inbox"
                   }
                   className="ms-auto inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] text-muted transition-colors hover:bg-secondary hover:text-foreground"
                 >
                   {project ? (
                     project.icon ? (
-                      <span aria-hidden="true" className="leading-none">
-                        {project.icon}
-                      </span>
+                      <ItemIcon
+                        icon={project.icon}
+                        imageClassName="size-3 rounded-sm"
+                        textClassName="leading-none"
+                        compactTextClassName="text-[10px] font-semibold leading-none"
+                      />
                     ) : (
                       <span
                         aria-hidden="true"
@@ -549,7 +580,7 @@ export function TodoTaskRow({
 
               {showSection && !showProject && section && task.projectId && (
                 <Link
-                  href={buildTodoProjectHref(task.projectId, section.id)}
+                  href={buildTodoProjectHref(project ?? task.projectId, section)}
                   className="ms-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted transition-colors hover:bg-secondary hover:text-foreground"
                 >
                   <span className="max-w-32 truncate">{section.name}</span>

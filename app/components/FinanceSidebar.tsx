@@ -4,6 +4,11 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useId, useMemo, useState } from "react";
 import { Icon } from "../assets/icons";
+import {
+  buildFinanceAccountHref,
+  extractFinanceAccountIdFromPathname,
+  isSameLogicalPathname,
+} from "../lib/entity-urls";
 import { useFinance } from "../lib/finance-store";
 import {
   accountDisplayName,
@@ -12,6 +17,7 @@ import {
   getAccountAncestors,
 } from "../lib/finance-utils";
 import { updateUiPrefs, useUiPrefs } from "../lib/ui-prefs";
+import { ItemIcon } from "./ItemIcon";
 
 function getRowIndent(level: number): string {
   return `${1 + level * 0.75}rem`;
@@ -43,8 +49,8 @@ function AccountTreeNode({
   const children = childrenByParent.get(account.id) ?? [];
   const hasChildren = children.length > 0;
   const isExpanded = !collapsedIds.has(account.id);
-  const href = `/finance/${encodeURIComponent(account.id)}`;
-  const isActive = pathname === href;
+  const href = buildFinanceAccountHref(account);
+  const isActive = extractFinanceAccountIdFromPathname(pathname) === account.id;
   const name = accountDisplayName(account);
   const txCount = txCountByAccount.get(account.id) ?? 0;
 
@@ -84,11 +90,13 @@ function AccountTreeNode({
           className="flex min-w-0 flex-1 items-center gap-1.5 rounded py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-primary"
         >
           {account.icon ? (
-            <span
-              aria-hidden="true"
-              className="inline-flex size-4 shrink-0 items-center justify-center text-sm leading-none"
-            >
-              {account.icon}
+            <span className="inline-flex size-4 shrink-0 items-center justify-center text-sm leading-none">
+              <ItemIcon
+                icon={account.icon}
+                imageClassName="size-4 rounded-sm"
+                textClassName="leading-none"
+                compactTextClassName="text-[10px] font-semibold leading-none"
+              />
             </span>
           ) : (
             <Icon name="wallet" className="size-4 shrink-0 text-muted" />
@@ -158,9 +166,7 @@ export function FinanceSidebar({ onNavigate }: { onNavigate?: () => void }) {
   }>({ path: "", ids: new Set() });
 
   const isOverview = pathname === "/finance";
-  const activeAccountId = pathname.startsWith("/finance/")
-    ? decodeURIComponent(pathname.slice("/finance/".length).split("/")[0] ?? "")
-    : null;
+  const activeAccountId = extractFinanceAccountIdFromPathname(pathname);
 
   const { roots, childrenByParent } = useMemo(
     () => buildAccountTree(accounts),
@@ -178,8 +184,9 @@ export function FinanceSidebar({ onNavigate }: { onNavigate?: () => void }) {
   // Keep the active account's ancestors open unless the user closed them on this route.
   const effectiveCollapsedIds = useMemo(() => {
     if (!activeAccountId) return collapsedIds;
-    const manuallyClosed =
-      userClosedOnPath.path === pathname ? userClosedOnPath.ids : null;
+    const manuallyClosed = isSameLogicalPathname(userClosedOnPath.path, pathname)
+      ? userClosedOnPath.ids
+      : null;
     const next = new Set(collapsedIds);
     let changed = false;
     for (const ancestor of getAccountAncestors(accounts, activeAccountId)) {
@@ -201,7 +208,9 @@ export function FinanceSidebar({ onNavigate }: { onNavigate?: () => void }) {
       return { ...prev, financeCollapsedIds: Array.from(next) };
     });
     setUserClosedOnPath((prev) => {
-      const ids = new Set(prev.path === pathname ? prev.ids : []);
+      const ids = new Set(
+        isSameLogicalPathname(prev.path, pathname) ? prev.ids : []
+      );
       if (nextCollapsed) ids.add(id);
       else ids.delete(id);
       return { path: pathname, ids };
@@ -212,7 +221,7 @@ export function FinanceSidebar({ onNavigate }: { onNavigate?: () => void }) {
     const account = createAccount();
     updateUiPrefs((prev) => ({ ...prev, financeSectionExpanded: true }));
     onNavigate?.();
-    router.push(`/finance/${encodeURIComponent(account.id)}`);
+    router.push(buildFinanceAccountHref(account));
   };
 
   const handleNewTransaction = (accountId: string) => {

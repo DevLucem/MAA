@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../../assets/icons";
+import { ItemIcon } from "../ItemIcon";
 import { PageItemMenu } from "../PageItemMenu";
 import {
   addMonthsPlainDate,
@@ -21,6 +22,7 @@ import {
   todayPlainDate,
 } from "../../lib/database-types";
 import type { Doc } from "../../lib/docs-utils";
+import { buildDocHref } from "../../lib/entity-urls";
 import { useTodayIsoDate } from "../../lib/use-client-date";
 
 type TimelineZoom = "month" | "quarter" | "year";
@@ -305,13 +307,16 @@ export function DatabaseTimelineView({
                     className="group/peekitem flex h-9 items-center gap-1 border-b border-border/70 px-2.5 last:border-b-0"
                   >
                     <Link
-                      href={`/docs/${item.doc.id}`}
+                      href={buildDocHref(item.doc)}
                       className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-xs font-medium text-foreground hover:text-primary"
                     >
                       {item.doc.icon ? (
-                        <span aria-hidden="true" className="shrink-0">
-                          {item.doc.icon}
-                        </span>
+                        <ItemIcon
+                          icon={item.doc.icon}
+                          imageClassName="size-3.5 rounded-sm"
+                          textClassName="leading-none"
+                          compactTextClassName="text-[10px] font-semibold leading-none"
+                        />
                       ) : (
                         <Icon
                           name="document"
@@ -390,7 +395,7 @@ export function DatabaseTimelineView({
                       className="relative flex h-9 items-center border-b border-border/70 last:border-b-0"
                     >
                       <Link
-                        href={`/docs/${item.doc.id}`}
+                        href={buildDocHref(item.doc)}
                         title={`${item.doc.title || "Untitled"} (${item.dateLabel})`}
                         style={{
                           left: `${leftPx}px`,
@@ -405,11 +410,12 @@ export function DatabaseTimelineView({
                             backgroundColor: getNotionDotColorVar(item.color),
                           }}
                         />
-                        {item.doc.icon && (
-                          <span aria-hidden="true" className="shrink-0">
-                            {item.doc.icon}
-                          </span>
-                        )}
+                        <ItemIcon
+                          icon={item.doc.icon}
+                          imageClassName="size-3.5 rounded-sm"
+                          textClassName="leading-none"
+                          compactTextClassName="text-[10px] font-semibold leading-none"
+                        />
                         <span className="truncate">
                           {item.doc.title.trim() || "Untitled"}
                         </span>
@@ -429,10 +435,15 @@ export function DatabaseTimelineView({
             {undatedRows.map((row) => (
               <Link
                 key={row.id}
-                href={`/docs/${row.id}`}
+                href={buildDocHref(row)}
                 className="inline-flex items-center gap-1 rounded border border-border bg-canvas px-2 py-0.5 text-xs text-foreground hover:border-primary hover:bg-secondary"
               >
-                {row.icon && <span aria-hidden="true">{row.icon}</span>}
+                <ItemIcon
+                  icon={row.icon}
+                  imageClassName="size-3 rounded-sm"
+                  textClassName="leading-none"
+                  compactTextClassName="text-[10px] font-semibold leading-none"
+                />
                 <span>{row.title.trim() || "Untitled"}</span>
               </Link>
             ))}

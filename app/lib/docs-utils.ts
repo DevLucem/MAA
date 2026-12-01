@@ -1,4 +1,6 @@
 import type { BlockColor, NotionColor, PropertyValue } from "./database-types";
+import { formatSlugId } from "./entity-urls";
+import { DEFAULT_PAGE_ICONS } from "./icon-utils";
 
 export type TodoEmbedRange = "all" | "day" | "week" | "month";
 export type TodoEmbedLayout = "list" | "board";
@@ -9,6 +11,127 @@ export interface TodoEmbedConfig {
   range?: TodoEmbedRange;
   layout?: TodoEmbedLayout;
   fullWidth?: boolean;
+}
+
+export type RoutineItem =
+  | { kind: "task"; taskId: string }
+  | { kind: "section"; projectId: string; sectionId: string }
+  | { kind: "project"; projectId: string };
+
+export interface RoutineScheduleRecurrence {
+  frequency: "daily" | "weekdays" | "weekly" | "monthly" | "yearly";
+  interval: number;
+  weekday?: number;
+}
+
+export interface RoutineConfig {
+  items: RoutineItem[];
+  dueDate?: string;
+  dueTime?: string;
+  recurrence?: RoutineScheduleRecurrence;
+  removedTaskIds?: string[];
+  completedOccurrences?: Record<string, string>;
+  completedCountInCycle?: number;
+  lastCompletedDate?: string;
+  completedAt?: string;
+  fullWidth?: boolean;
+}
+
+/** Deep-clones a `RoutineConfig` so duplicated/synced blocks never share mutable references. */
+export function cloneRoutineConfig(cfg: RoutineConfig): RoutineConfig {
+  return {
+    items: cfg.items.map((item) => ({ ...item })),
+    ...(cfg.dueDate ? { dueDate: cfg.dueDate } : {}),
+    ...(cfg.dueTime ? { dueTime: cfg.dueTime } : {}),
+    ...(cfg.recurrence ? { recurrence: { ...cfg.recurrence } } : {}),
+    ...(cfg.removedTaskIds && cfg.removedTaskIds.length > 0
+      ? { removedTaskIds: [...cfg.removedTaskIds] }
+      : {}),
+    ...(cfg.completedOccurrences &&
+    Object.keys(cfg.completedOccurrences).length > 0
+      ? { completedOccurrences: { ...cfg.completedOccurrences } }
+      : {}),
+    ...(typeof cfg.completedCountInCycle === "number" &&
+    cfg.completedCountInCycle > 0
+      ? { completedCountInCycle: cfg.completedCountInCycle }
+      : {}),
+    ...(cfg.lastCompletedDate
+      ? { lastCompletedDate: cfg.lastCompletedDate }
+      : {}),
+    ...(cfg.completedAt ? { completedAt: cfg.completedAt } : {}),
+    ...(cfg.fullWidth ? { fullWidth: true } : {}),
+  };
+}
+
+/** Structural equality check for `RoutineConfig` used by synced blocks. */
+export function areRoutineConfigsEqual(
+  a?: RoutineConfig,
+  b?: RoutineConfig
+): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  if (
+    (a.dueDate ?? "") !== (b.dueDate ?? "") ||
+    (a.dueTime ?? "") !== (b.dueTime ?? "") ||
+    Boolean(a.fullWidth) !== Boolean(b.fullWidth) ||
+    (a.completedCountInCycle ?? 0) !== (b.completedCountInCycle ?? 0) ||
+    (a.lastCompletedDate ?? "") !== (b.lastCompletedDate ?? "") ||
+    (a.completedAt ?? "") !== (b.completedAt ?? "")
+  ) {
+    return false;
+  }
+  const recA = a.recurrence;
+  const recB = b.recurrence;
+  if (Boolean(recA) !== Boolean(recB)) return false;
+  if (
+    recA &&
+    recB &&
+    (recA.frequency !== recB.frequency ||
+      recA.interval !== recB.interval ||
+      (recA.weekday ?? -1) !== (recB.weekday ?? -1))
+  ) {
+    return false;
+  }
+  if (a.items.length !== b.items.length) return false;
+  for (let i = 0; i < a.items.length; i += 1) {
+    const ia = a.items[i];
+    const ib = b.items[i];
+    if (ia.kind !== ib.kind) return false;
+    if (ia.kind === "task" && ib.kind === "task" && ia.taskId !== ib.taskId) {
+      return false;
+    }
+    if (
+      ia.kind === "project" &&
+      ib.kind === "project" &&
+      ia.projectId !== ib.projectId
+    ) {
+      return false;
+    }
+    if (
+      ia.kind === "section" &&
+      ib.kind === "section" &&
+      (ia.projectId !== ib.projectId || ia.sectionId !== ib.sectionId)
+    ) {
+      return false;
+    }
+  }
+  const remA = a.removedTaskIds ?? [];
+  const remB = b.removedTaskIds ?? [];
+  if (
+    remA.length !== remB.length ||
+    remA.some((id, idx) => id !== remB[idx])
+  ) {
+    return false;
+  }
+  const occA = a.completedOccurrences ?? {};
+  const occB = b.completedOccurrences ?? {};
+  const keysA = Object.keys(occA);
+  const keysB = Object.keys(occB);
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysA) {
+    if (occA[k] !== occB[k]) return false;
+  }
+  return true;
 }
 
 export type BlockType =
@@ -27,13 +150,15 @@ export type BlockType =
   | "page-link"
   | "columns"
   | "bookmark"
-  | "todo-embed";
+  | "todo-embed"
+  | "routine";
 
 export interface DocBlock {
   id: string;
   type: BlockType;
   content: string;
   checked?: boolean;
+  startNumber?: number;
   indent?: number;
   color?: BlockColor;
   calloutIcon?: string;
@@ -43,6 +168,7 @@ export interface DocBlock {
   url?: string;
   syncGroupId?: string;
   todoEmbed?: TodoEmbedConfig;
+  routine?: RoutineConfig;
 }
 
 export interface Doc {
@@ -61,49 +187,7 @@ export interface Doc {
   trashedAt?: string;
 }
 
-export const PAGE_ICONS: readonly string[] = [
-  "📄",
-  "📝",
-  "📘",
-  "📚",
-  "💡",
-  "🚀",
-  "🎯",
-  "✅",
-  "🔥",
-  "⚡",
-  "🧭",
-  "📌",
-  "🗂️",
-  "📊",
-  "🛠️",
-  "🧪",
-  "🎨",
-  "🧩",
-  "🌱",
-  "⭐",
-  "🔒",
-  "💬",
-  "📅",
-  "🏠",
-  "📻",
-  "💰",
-  "🛡️",
-  "💵",
-  "💱",
-  "👤",
-  "🧑🏾‍🌾",
-  "🖥️",
-  "✔️",
-  "🎬",
-  "🌅",
-  "🌽",
-  "🫘",
-  "🌲",
-  "🧘🏾‍♂️",
-  "💼",
-  "🏨",
-];
+export const PAGE_ICONS: readonly string[] = DEFAULT_PAGE_ICONS;
 
 export interface PageCoverPreset {
   id: string;
@@ -249,14 +333,21 @@ const ALLOWED_NOTION_COLORS = new Set<NotionColor>([
   "red",
 ]);
 
-/** Validates href attributes for links inside blocks and bookmarks. */
+/** Validates href attributes for links inside blocks, bookmarks, and inline content. */
 export function isSafeHref(href: string): boolean {
   if (!href || typeof href !== "string") return false;
   const trimmed = href.trim();
-  if (trimmed.startsWith("/docs/") || trimmed.startsWith("/todos/")) {
+  if (
+    trimmed === "/docs" ||
+    trimmed.startsWith("/docs/") ||
+    trimmed === "/todos" ||
+    trimmed.startsWith("/todos/") ||
+    trimmed === "/finance" ||
+    trimmed.startsWith("/finance/")
+  ) {
     return true;
   }
-  return /^https?:\/\//i.test(trimmed);
+  return /^(https?:\/\/|mailto:)/i.test(trimmed);
 }
 
 /** Generates a unique identifier using crypto.randomUUID with a timestamp fallback. */
@@ -449,7 +540,8 @@ export function getDocStats(doc: Doc): DocStats {
       block.type === "divider" ||
       block.type === "database" ||
       block.type === "columns" ||
-      block.type === "todo-embed"
+      block.type === "todo-embed" ||
+      block.type === "routine"
     ) {
       continue;
     }
@@ -557,6 +649,7 @@ export function getWorkspaceInsights(
         case "bookmark":
         case "columns":
         case "todo-embed":
+        case "routine":
           databasesAndEmbeds += 1;
           break;
       }
@@ -636,11 +729,17 @@ export function formatEditedTime(iso: string, nowMs: number | null): string {
   return `Edited ${SHORT_MONTHS[date.getMonth()]} ${date.getDate()}`;
 }
 
-function formatTodoEmbedHref(embed: TodoEmbedConfig): string {
-  const base = `/todos/project/${encodeURIComponent(embed.projectId)}`;
-  return embed.sectionId
-    ? `${base}?section=${encodeURIComponent(embed.sectionId)}`
-    : base;
+function formatTodoEmbedHref(embed: TodoEmbedConfig, label?: string): string {
+  const parts = label?.split(" / ");
+  const projName = parts?.[0]?.trim();
+  const secName = parts && parts.length > 1 ? parts.slice(1).join(" / ").trim() : undefined;
+  const projSeg = formatSlugId(projName, embed.projectId, "untitled-project");
+  const base = `/todos/project/${encodeURIComponent(projSeg)}`;
+  if (!embed.sectionId) return base;
+  const secSeg = secName
+    ? formatSlugId(secName, embed.sectionId, "section")
+    : embed.sectionId;
+  return `${base}?section=${encodeURIComponent(secSeg)}`;
 }
 
 function serializeBlocksToMarkdown(blocks: DocBlock[]): string[] {
@@ -700,12 +799,17 @@ function serializeBlocksToMarkdown(blocks: DocBlock[]): string[] {
         const label = text || "Embedded tasks";
         if (block.todoEmbed?.projectId) {
           lines.push(
-            `### [${label}](${formatTodoEmbedHref(block.todoEmbed)}) (Tasks)`,
+            `### [${label}](${formatTodoEmbedHref(block.todoEmbed, text)}) (Tasks)`,
             ""
           );
         } else {
           lines.push(`### ${label} (Tasks)`, "");
         }
+        break;
+      }
+      case "routine": {
+        const label = text || "Routine";
+        lines.push(`### ${label} (Routine)`, "");
         break;
       }
       case "columns":
@@ -746,6 +850,10 @@ export function blockToText(block: DocBlock): string {
     const label = htmlToPlainText(block.content).trim();
     const href = formatTodoEmbedHref(block.todoEmbed);
     return label ? `${label} (${href})` : href;
+  }
+  if (block.type === "routine") {
+    const label = htmlToPlainText(block.content).trim() || "Routine";
+    return `${label} (Routine)`;
   }
   if (block.type === "columns" && Array.isArray(block.columns)) {
     return block.columns

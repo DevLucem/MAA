@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useMemo } from "react";
 import { Icon } from "../../assets/icons";
+import { buildFinanceAccountHref } from "../../lib/entity-urls";
 import { useFinance } from "../../lib/finance-store";
+import { ItemIcon } from "../ItemIcon";
 import {
   accountDisplayName,
   collectAccountSubtree,
@@ -56,14 +58,17 @@ export function AccountBreakdown({
           {rows.map(({ account, subAccounts, summaries }) => (
             <li key={account.id}>
               <Link
-                href={`/finance/${encodeURIComponent(account.id)}`}
+                href={buildFinanceAccountHref(account)}
                 className="flex items-start justify-between gap-3 rounded-lg border border-border bg-canvas p-3 transition-colors hover:bg-secondary/70 focus-visible:outline-2 focus-visible:outline-primary"
               >
                 <span className="flex min-w-0 items-center gap-2">
                   {account.icon ? (
-                    <span aria-hidden="true" className="text-base leading-none">
-                      {account.icon}
-                    </span>
+                    <ItemIcon
+                      icon={account.icon}
+                      imageClassName="size-4 rounded-sm"
+                      textClassName="text-base leading-none"
+                      compactTextClassName="text-[10px] font-semibold leading-none"
+                    />
                   ) : (
                     <Icon name="wallet" className="size-4 shrink-0 text-muted" />
                   )}

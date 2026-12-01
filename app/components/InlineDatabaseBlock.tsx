@@ -16,12 +16,14 @@ import {
 } from "../lib/database-types";
 import { useDocs } from "../lib/docs-store";
 import { createId } from "../lib/docs-utils";
+import { buildDatabaseHref, buildDocHref } from "../lib/entity-urls";
 import { useDismissible } from "../lib/use-dismissible";
 import { DatabaseBoardView } from "./database/DatabaseBoardView";
 import { DatabaseCalendarView } from "./database/DatabaseCalendarView";
 import { DatabaseGalleryView } from "./database/DatabaseGalleryView";
 import { DatabaseTableView } from "./database/DatabaseTableView";
 import { DatabaseTimelineView } from "./database/DatabaseTimelineView";
+import { ItemIcon } from "./ItemIcon";
 
 export const DATABASE_VIEW_ICONS: Record<DatabaseViewType, IconName> = {
   table: "table",
@@ -264,7 +266,7 @@ export function InlineDatabaseBlock({
   ) => {
     const created = createDatabaseRow(db.id, initialProps);
     if (created && navigateOnCreate) {
-      router.push(`/docs/${created.id}`);
+      router.push(buildDocHref(created));
     }
   };
 
@@ -299,7 +301,7 @@ export function InlineDatabaseBlock({
   const activeFilterCount = effectiveView.filters?.length ?? 0;
   const totalViewFilters = activeView.filters?.length ?? 0;
 
-  const dbPageHref = `/docs/db/${encodeURIComponent(db.id)}`;
+  const dbPageHref = buildDatabaseHref(db);
 
   const content = (
     <section
@@ -311,9 +313,12 @@ export function InlineDatabaseBlock({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             {db.icon ? (
-              <span aria-hidden="true" className="text-xl leading-none">
-                {db.icon}
-              </span>
+              <ItemIcon
+                icon={db.icon}
+                imageClassName="size-5 rounded-sm"
+                textClassName="text-xl leading-none"
+                compactTextClassName="text-xs font-bold leading-none"
+              />
             ) : (
               <Icon name="database" className="size-5 shrink-0 text-muted" />
             )}

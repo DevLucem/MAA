@@ -1,4 +1,5 @@
 import { createId } from "./docs-utils";
+import { sanitizeIconValue } from "./icon-utils";
 
 export const FINANCE_STORAGE_KEY = "maa-finance-v1";
 export const DEFAULT_CURRENCY = "USD";
@@ -163,6 +164,7 @@ export function normalizeAccount(raw: unknown): FinanceAccount | null {
   const a = raw as Record<string, unknown>;
   if (typeof a.id !== "string" || !a.id) return null;
   const fallbackDate = "2026-11-21T09:00:00.000Z";
+  const icon = sanitizeIconValue(a.icon);
   return {
     id: a.id,
     name: typeof a.name === "string" ? a.name : "",
@@ -170,7 +172,7 @@ export function normalizeAccount(raw: unknown): FinanceAccount | null {
     ...(typeof a.trashedAt === "string" && a.trashedAt
       ? { trashedAt: toIsoOr(a.trashedAt, fallbackDate) }
       : {}),
-    ...(typeof a.icon === "string" && a.icon ? { icon: a.icon } : {}),
+    ...(icon ? { icon } : {}),
     ...(typeof a.parentId === "string" && a.parentId && a.parentId !== a.id
       ? { parentId: a.parentId }
       : {}),

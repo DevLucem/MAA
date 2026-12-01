@@ -11,7 +11,9 @@ import {
   type PlainDateParts,
 } from "../../lib/database-types";
 import { useTodos } from "../../lib/todos-store";
+import { stripMarkdownLinks } from "../../lib/inline-links";
 import type { TodoTask } from "../../lib/todos-utils";
+import { RichLinkText } from "../RichLinkText";
 import { InlineAddTaskTrigger, TodoOverdueSection } from "./TodoSharedBlocks";
 import { TodoTaskRow } from "./TodoTaskRow";
 import { formatWeekColumnHeading } from "./TodoWeekBoard";
@@ -244,17 +246,23 @@ export function TodoMonthBoard({
                           />
                         </label>
 
-                        <button
-                          type="button"
-                          onClick={() => openTaskModal(task.id)}
-                          className={`min-w-0 flex-1 truncate text-start focus-visible:outline-2 focus-visible:outline-primary ${
-                            task.completed
-                              ? "text-muted line-through"
-                              : "text-foreground hover:text-primary"
-                          }`}
-                        >
-                          {task.title}
-                        </button>
+                        <div className="relative min-w-0 flex-1">
+                          <button
+                            type="button"
+                            aria-label={`Open task "${stripMarkdownLinks(task.title)}"`}
+                            onClick={() => openTaskModal(task.id)}
+                            className="absolute inset-0 rounded focus-visible:outline-2 focus-visible:outline-primary"
+                          />
+                          <span
+                            className={`pointer-events-none relative block truncate text-start ${
+                              task.completed
+                                ? "text-muted line-through"
+                                : "text-foreground hover:text-primary"
+                            }`}
+                          >
+                            <RichLinkText text={task.title} />
+                          </span>
+                        </div>
 
                         {showProject && project && (
                           <span
@@ -359,17 +367,23 @@ export function TodoMonthBoard({
                         className="todo-checkbox text-[10px]"
                       />
                     </label>
-                    <button
-                      type="button"
-                      onClick={() => openTaskModal(task.id)}
-                      className={`min-w-0 flex-1 truncate text-start focus-visible:outline-2 focus-visible:outline-primary ${
-                        task.completed
-                          ? "text-muted line-through"
-                          : "text-foreground hover:text-primary"
-                      }`}
-                    >
-                      {task.title}
-                    </button>
+                    <div className="relative min-w-0 flex-1">
+                      <button
+                        type="button"
+                        aria-label={`Open task "${stripMarkdownLinks(task.title)}"`}
+                        onClick={() => openTaskModal(task.id)}
+                        className="absolute inset-0 rounded focus-visible:outline-2 focus-visible:outline-primary"
+                      />
+                      <span
+                        className={`pointer-events-none relative block truncate text-start ${
+                          task.completed
+                            ? "text-muted line-through"
+                            : "text-foreground hover:text-primary"
+                        }`}
+                      >
+                        <RichLinkText text={task.title} />
+                      </span>
+                    </div>
                   </div>
                 ))}
               </div>

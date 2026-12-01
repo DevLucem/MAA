@@ -7,10 +7,21 @@ import { Icon } from "../assets/icons";
 import { useAgent } from "../lib/agent-store";
 import { useDocs } from "../lib/docs-store";
 import { getDocAncestors, getDocStats } from "../lib/docs-utils";
+import {
+  buildDatabaseHref,
+  buildDocHref,
+  buildFinanceAccountHref,
+  buildTodoProjectSlugHref,
+  extractDatabaseIdFromPathname,
+  extractDocIdFromPathname,
+  extractFinanceAccountIdFromPathname,
+  extractTodoProjectIdFromPathname,
+} from "../lib/entity-urls";
 import { useFinance } from "../lib/finance-store";
 import { accountDisplayName, getAccountAncestors } from "../lib/finance-utils";
 import { useTodos } from "../lib/todos-store";
 import { getProjectAncestors, projectDisplayName } from "../lib/todos-utils";
+import { ItemIcon } from "./ItemIcon";
 import { DocToolbarActions } from "./toolbar/DocToolbarActions";
 import { FinanceToolbarActions } from "./toolbar/FinanceToolbarActions";
 import { TodosToolbarActions } from "./toolbar/TodosToolbarActions";
@@ -65,19 +76,15 @@ export function AppToolbar({
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
 
-  const activeRouteDbId = useMemo(() => {
-    if (!pathname.startsWith("/docs/db/")) return null;
-    const segment = pathname.slice("/docs/db/".length).split("/")[0];
-    return segment ? decodeURIComponent(segment) : null;
-  }, [pathname]);
+  const activeRouteDbId = useMemo(
+    () => extractDatabaseIdFromPathname(pathname),
+    [pathname]
+  );
 
-  const activeDocId = useMemo(() => {
-    if (!pathname.startsWith("/docs/") || pathname.startsWith("/docs/db/")) {
-      return null;
-    }
-    const segment = pathname.slice("/docs/".length).split("/")[0];
-    return segment || null;
-  }, [pathname]);
+  const activeDocId = useMemo(
+    () => extractDocIdFromPathname(pathname),
+    [pathname]
+  );
 
   const activeDoc = useMemo(
     () => (activeDocId ? docs.find((d) => d.id === activeDocId) ?? null : null),
@@ -116,22 +123,11 @@ export function AppToolbar({
     [announce]
   );
 
-  const handleCopyLink = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(window.location.href);
-      flashCopied("Copied link");
-    } catch {
-      flashCopied("Copy failed");
-    }
-  }, [flashCopied]);
-
   const isDocsRoute = pathname === "/docs" || pathname.startsWith("/docs/");
   const isFinanceRoute =
     pathname === "/finance" || pathname.startsWith("/finance/");
 
-  const financeAccountId = pathname.startsWith("/finance/")
-    ? decodeURIComponent(pathname.slice("/finance/".length).split("/")[0] ?? "")
-    : null;
+  const financeAccountId = extractFinanceAccountIdFromPathname(pathname);
   const financeBreadcrumbs = useMemo(
     () =>
       financeAccountId
@@ -147,11 +143,7 @@ export function AppToolbar({
 
   const isTodosRoute =
     pathname === "/todos" || pathname.startsWith("/todos/");
-  const todoProjectId = pathname.startsWith("/todos/project/")
-    ? decodeURIComponent(
-        pathname.slice("/todos/project/".length).split("/")[0] ?? ""
-      )
-    : null;
+  const todoProjectId = extractTodoProjectIdFromPathname(pathname);
   const todoProjectBreadcrumbs = useMemo(
     () =>
       todoProjectId ? getProjectAncestors(todoProjects, todoProjectId) : [],
@@ -163,6 +155,35 @@ export function AppToolbar({
       todoProjectId
       ? todoProjectBreadcrumbs[todoProjectBreadcrumbs.length - 1]
       : null;
+
+  const handleCopyLink = useCallback(async () => {
+    try {
+      const origin = window.location.origin;
+      const suffix = `${window.location.search}${window.location.hash}`;
+      const canonicalPath = activeDoc
+        ? buildDocHref(activeDoc)
+        : activeRouteDb
+          ? buildDatabaseHref(activeRouteDb)
+          : activeFinanceAccount
+            ? buildFinanceAccountHref(activeFinanceAccount)
+            : activeTodoProject
+              ? buildTodoProjectSlugHref(activeTodoProject)
+              : null;
+      const urlToCopy = canonicalPath
+        ? `${origin}${canonicalPath}${suffix}`
+        : window.location.href;
+      await navigator.clipboard.writeText(urlToCopy);
+      flashCopied("Copied link");
+    } catch {
+      flashCopied("Copy failed");
+    }
+  }, [
+    activeDoc,
+    activeFinanceAccount,
+    activeRouteDb,
+    activeTodoProject,
+    flashCopied,
+  ]);
 
   const todosSubViewLabel = pathname === "/todos/inbox" ? "Inbox" : null;
 
@@ -265,23 +286,25 @@ export function AppToolbar({
                         aria-current="page"
                         className="inline-flex min-w-0 items-center gap-1.5 truncate rounded px-1.5 py-1 font-medium text-foreground"
                       >
-                        {account.icon && (
-                          <span aria-hidden="true" className="shrink-0 leading-none">
-                            {account.icon}
-                          </span>
-                        )}
+                        <ItemIcon
+                          icon={account.icon}
+                          imageClassName="size-3.5 rounded-sm"
+                          textClassName="leading-none"
+                          compactTextClassName="text-[10px] font-semibold leading-none"
+                        />
                         <span className="truncate">{label}</span>
                       </span>
                     ) : (
                       <Link
-                        href={`/finance/${encodeURIComponent(account.id)}`}
+                        href={buildFinanceAccountHref(account)}
                         className="inline-flex max-w-36 items-center gap-1.5 truncate rounded px-1.5 py-1 text-muted transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
                       >
-                        {account.icon && (
-                          <span aria-hidden="true" className="shrink-0 leading-none">
-                            {account.icon}
-                          </span>
-                        )}
+                        <ItemIcon
+                          icon={account.icon}
+                          imageClassName="size-3.5 rounded-sm"
+                          textClassName="leading-none"
+                          compactTextClassName="text-[10px] font-semibold leading-none"
+                        />
                         <span className="truncate">{label}</span>
                       </Link>
                     )}
@@ -340,9 +363,12 @@ export function AppToolbar({
                         className="inline-flex min-w-0 items-center gap-1.5 truncate rounded px-1.5 py-1 font-medium text-foreground"
                       >
                         {proj.icon ? (
-                          <span aria-hidden="true" className="shrink-0 leading-none">
-                            {proj.icon}
-                          </span>
+                          <ItemIcon
+                            icon={proj.icon}
+                            imageClassName="size-3.5 rounded-sm"
+                            textClassName="leading-none"
+                            compactTextClassName="text-[10px] font-semibold leading-none"
+                          />
                         ) : (
                           <span
                             aria-hidden="true"
@@ -356,13 +382,16 @@ export function AppToolbar({
                       </span>
                     ) : (
                       <Link
-                        href={`/todos/project/${encodeURIComponent(proj.id)}`}
+                        href={buildTodoProjectSlugHref(proj)}
                         className="inline-flex max-w-36 items-center gap-1.5 truncate rounded px-1.5 py-1 text-muted transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
                       >
                         {proj.icon ? (
-                          <span aria-hidden="true" className="shrink-0 leading-none">
-                            {proj.icon}
-                          </span>
+                          <ItemIcon
+                            icon={proj.icon}
+                            imageClassName="size-3.5 rounded-sm"
+                            textClassName="leading-none"
+                            compactTextClassName="text-[10px] font-semibold leading-none"
+                          />
                         ) : (
                           <span
                             aria-hidden="true"
@@ -396,13 +425,16 @@ export function AppToolbar({
                       /
                     </span>
                     <Link
-                      href={`/docs/db/${encodeURIComponent(itemDb.id)}`}
+                      href={buildDatabaseHref(itemDb)}
                       className="inline-flex max-w-36 items-center gap-1.5 truncate rounded px-1.5 py-1 text-muted transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
                     >
                       {itemDb.icon ? (
-                        <span aria-hidden="true" className="shrink-0 leading-none">
-                          {itemDb.icon}
-                        </span>
+                        <ItemIcon
+                          icon={itemDb.icon}
+                          imageClassName="size-3.5 rounded-sm"
+                          textClassName="leading-none"
+                          compactTextClassName="text-[10px] font-semibold leading-none"
+                        />
                       ) : (
                         <Icon
                           name="database"
@@ -421,23 +453,25 @@ export function AppToolbar({
                     aria-current="page"
                     className="inline-flex min-w-0 items-center gap-1.5 truncate rounded px-1.5 py-1 font-medium text-foreground"
                   >
-                    {item.icon && (
-                      <span aria-hidden="true" className="shrink-0 leading-none">
-                        {item.icon}
-                      </span>
-                    )}
+                    <ItemIcon
+                      icon={item.icon}
+                      imageClassName="size-3.5 rounded-sm"
+                      textClassName="leading-none"
+                      compactTextClassName="text-[10px] font-semibold leading-none"
+                    />
                     <span className="truncate">{title}</span>
                   </span>
                 ) : (
                   <Link
-                    href={`/docs/${item.id}`}
+                    href={buildDocHref(item)}
                     className="inline-flex max-w-36 items-center gap-1.5 truncate rounded px-1.5 py-1 text-muted transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
                   >
-                    {item.icon && (
-                      <span aria-hidden="true" className="shrink-0 leading-none">
-                        {item.icon}
-                      </span>
-                    )}
+                    <ItemIcon
+                      icon={item.icon}
+                      imageClassName="size-3.5 rounded-sm"
+                      textClassName="leading-none"
+                      compactTextClassName="text-[10px] font-semibold leading-none"
+                    />
                     <span className="truncate">{title}</span>
                   </Link>
                 )}
@@ -455,9 +489,12 @@ export function AppToolbar({
                 className="inline-flex min-w-0 items-center gap-1.5 truncate rounded px-1.5 py-1 font-medium text-foreground"
               >
                 {activeRouteDb.icon ? (
-                  <span aria-hidden="true" className="shrink-0 leading-none">
-                    {activeRouteDb.icon}
-                  </span>
+                  <ItemIcon
+                    icon={activeRouteDb.icon}
+                    imageClassName="size-3.5 rounded-sm"
+                    textClassName="leading-none"
+                    compactTextClassName="text-[10px] font-semibold leading-none"
+                  />
                 ) : (
                   <Icon
                     name="database"

@@ -9,15 +9,21 @@ import {
   useState,
 } from "react";
 import { Icon } from "../../assets/icons";
+import { ItemIcon } from "../ItemIcon";
 import { useTodos } from "../../lib/todos-store";
 import {
   addDaysIso,
+  adjustDismissedSpans,
+  areRecurrencesEqual,
+  type DismissedTokenSpan,
   flattenProjectTree,
   formatRecurrenceLabel,
   formatTodoDueLabel,
+  getDefaultDueDateForRecurrence,
   getNextWeekendIso,
   getNextWeekMondayIso,
   normalizeLabelName,
+  type ParsedQuickTodoToken,
   parseTodoQuickInput,
   PRIORITY_META,
   projectDisplayName,
@@ -27,45 +33,12 @@ import {
 } from "../../lib/todos-utils";
 import { useTodayIsoDate } from "../../lib/use-client-date";
 import { useDismissible } from "../../lib/use-dismissible";
+import { RichDescriptionEditor } from "../RichDescriptionEditor";
+import { InlineLinkChips } from "../RichLinkText";
+import { SmartTaskTitleInput } from "./SmartTaskTitleInput";
+import { TodoRecurrenceControl } from "./TodoRecurrenceControl";
 
 type PickerKind = "date" | "priority" | "labels" | "project" | null;
-
-const RECURRENCE_PRESETS: ReadonlyArray<{
-  id: string;
-  label: string;
-  value?: TodoRecurrence;
-}> = [
-  { id: "none", label: "No repeat" },
-  { id: "daily", label: "Every day", value: { frequency: "daily", interval: 1 } },
-  {
-    id: "weekdays",
-    label: "Every weekday",
-    value: { frequency: "weekdays", interval: 1 },
-  },
-  { id: "weekly", label: "Every week", value: { frequency: "weekly", interval: 1 } },
-  {
-    id: "biweekly",
-    label: "Every 2 weeks",
-    value: { frequency: "weekly", interval: 2 },
-  },
-  {
-    id: "monthly",
-    label: "Every month",
-    value: { frequency: "monthly", interval: 1 },
-  },
-  { id: "yearly", label: "Every year", value: { frequency: "yearly", interval: 1 } },
-];
-
-function recurrenceToPresetId(rec: TodoRecurrence | undefined): string {
-  if (!rec) return "none";
-  if (rec.frequency === "daily" && rec.interval === 1) return "daily";
-  if (rec.frequency === "weekdays") return "weekdays";
-  if (rec.frequency === "weekly" && rec.interval === 1) return "weekly";
-  if (rec.frequency === "weekly" && rec.interval === 2) return "biweekly";
-  if (rec.frequency === "monthly" && rec.interval === 1) return "monthly";
-  if (rec.frequency === "yearly" && rec.interval === 1) return "yearly";
-  return "custom";
-}
 
 export interface TodoTaskComposerProps {
   mode?: "create" | "edit";
@@ -128,11 +101,22 @@ export function TodoTaskComposer({
     task ? task.labels : defaultLabels
   );
 
-  const [smartParse, setSmartParse] = useState(mode === "create");
+  const [dismissedSpans, setDismissedSpans] = useState<DismissedTokenSpan[]>(
+    () => {
+      if (mode !== "edit" || !task?.title.trim()) return [];
+      return parseTodoQuickInput(task.title, todayIso, projects, {
+        sections,
+        currentProjectId: task.projectId,
+      }).tokens.map((t) => ({ start: t.start, end: t.end, text: t.text }));
+    }
+  );
   const [touchedFields, setTouchedFields] = useState<{
     priority?: boolean;
-    date?: boolean;
+    dueDate?: boolean;
+    dueTime?: boolean;
+    recurrence?: boolean;
     project?: boolean;
+    section?: boolean;
   }>({});
   const [openPicker, setOpenPicker] = useState<PickerKind>(null);
   const [newLabelText, setNewLabelText] = useState("");
@@ -142,24 +126,30 @@ export function TodoTaskComposer({
   );
 
   const parsedPreview = useMemo(() => {
-    if (!smartParse || !title.trim()) return null;
-    return parseTodoQuickInput(title, todayIso, projects);
-  }, [projects, smartParse, title, todayIso]);
+    if (!title.trim()) return null;
+    return parseTodoQuickInput(title, todayIso, projects, {
+      ignoredSpans: dismissedSpans,
+      sections,
+      currentProjectId: projectId,
+    });
+  }, [dismissedSpans, projectId, projects, sections, title, todayIso]);
 
   const effectivePriority: TodoPriority =
     !touchedFields.priority && parsedPreview?.priority
       ? parsedPreview.priority
       : priority;
   const effectiveDueDate: string =
-    !touchedFields.date && parsedPreview?.dueDate
-      ? parsedPreview.dueDate
+    !touchedFields.dueDate && parsedPreview?.dueDate
+      ? !parsedPreview.dueDateInferred
+        ? parsedPreview.dueDate
+        : dueDate || parsedPreview.dueDate
       : dueDate;
   const effectiveDueTime: string =
-    !touchedFields.date && parsedPreview?.dueTime
+    !touchedFields.dueTime && parsedPreview?.dueTime
       ? parsedPreview.dueTime
       : dueTime;
   const effectiveRecurrence: TodoRecurrence | undefined =
-    !touchedFields.date && parsedPreview?.recurrence
+    !touchedFields.recurrence && parsedPreview?.recurrence
       ? parsedPreview.recurrence
       : recurrence;
   const effectiveProjectId: string | null =
@@ -169,7 +159,11 @@ export function TodoTaskComposer({
         ? parsedPreview.projectId
         : projectId;
   const effectiveSectionId: string | null =
-    effectiveProjectId === projectId ? sectionId : null;
+    !touchedFields.section && parsedPreview?.sectionId
+      ? parsedPreview.sectionId
+      : effectiveProjectId === projectId
+        ? sectionId
+        : null;
   const effectiveLabels = useMemo(() => {
     const merged = new Set(selectedLabels);
     if (parsedPreview) {
@@ -225,9 +219,7 @@ export function TodoTaskComposer({
 
   const handleSubmit = (event?: FormEvent) => {
     event?.preventDefault();
-    const finalTitle = smartParse
-      ? (parsedPreview?.cleanedTitle || title).trim()
-      : title.trim();
+    const finalTitle = (parsedPreview?.cleanedTitle || title).trim();
     if (!finalTitle) return;
 
     if (mode === "edit" && task) {
@@ -262,18 +254,74 @@ export function TodoTaskComposer({
     onSaved?.(created);
   };
 
-  const handleTitleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      handleSubmit();
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      if (openPicker) {
-        setOpenPicker(null);
-      } else {
-        onCancel();
+  const handleTitleChange = (nextValue: string) => {
+    const nextDismissed = adjustDismissedSpans(title, nextValue, dismissedSpans);
+    const nextParsed = nextValue.trim()
+      ? parseTodoQuickInput(nextValue, todayIso, projects, {
+          ignoredSpans: nextDismissed,
+          sections,
+          currentProjectId: projectId,
+        })
+      : null;
+
+    setTouchedFields((prev) => {
+      const prevExplicitDate =
+        parsedPreview?.dueDate && !parsedPreview.dueDateInferred
+          ? parsedPreview.dueDate
+          : undefined;
+      const nextExplicitDate =
+        nextParsed?.dueDate && !nextParsed.dueDateInferred
+          ? nextParsed.dueDate
+          : undefined;
+
+      let changed = false;
+      const updated = { ...prev };
+      if (prev.priority && nextParsed?.priority !== parsedPreview?.priority) {
+        delete updated.priority;
+        changed = true;
       }
+      if (prev.dueDate && nextExplicitDate !== prevExplicitDate) {
+        delete updated.dueDate;
+        changed = true;
+      }
+      if (prev.dueTime && nextParsed?.dueTime !== parsedPreview?.dueTime) {
+        delete updated.dueTime;
+        changed = true;
+      }
+      if (
+        prev.recurrence &&
+        !areRecurrencesEqual(nextParsed?.recurrence, parsedPreview?.recurrence)
+      ) {
+        delete updated.recurrence;
+        changed = true;
+      }
+      if (prev.project && nextParsed?.projectId !== parsedPreview?.projectId) {
+        delete updated.project;
+        changed = true;
+      }
+      if (prev.section && nextParsed?.sectionId !== parsedPreview?.sectionId) {
+        delete updated.section;
+        changed = true;
+      }
+      return changed ? updated : prev;
+    });
+
+    setDismissedSpans(nextDismissed);
+    setTitle(nextValue);
+  };
+
+  const handleDismissToken = (token: ParsedQuickTodoToken) => {
+    setDismissedSpans((prev) => [
+      ...prev,
+      { start: token.start, end: token.end, text: token.text },
+    ]);
+  };
+
+  const handleTitleEscape = () => {
+    if (openPicker) {
+      setOpenPicker(null);
+    } else {
+      onCancel();
     }
   };
 
@@ -287,18 +335,10 @@ export function TodoTaskComposer({
     }
   };
 
-  const hasParsedPreviewTokens =
-    Boolean(parsedPreview) &&
-    (Boolean(parsedPreview?.priority) ||
-      Boolean(parsedPreview?.dueDate) ||
-      Boolean(parsedPreview?.dueTime) ||
-      Boolean(parsedPreview?.recurrence) ||
-      (parsedPreview?.labels.length ?? 0) > 0 ||
-      parsedPreview?.projectId !== undefined);
-
   return (
     <div
       ref={pickerContainerRef}
+      data-mention-context="todos"
       onKeyDownCapture={handleContainerKeyDownCapture}
       className={`rounded-xl border border-border bg-canvas ${
         compact ? "p-3" : "p-3.5"
@@ -309,85 +349,65 @@ export function TodoTaskComposer({
           <label htmlFor={titleInputId} className="sr-only">
             Task name
           </label>
-          <input
-            id={titleInputId}
-            type="text"
-            autoFocus={autoFocus}
-            autoComplete="off"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            onKeyDown={handleTitleKeyDown}
-            placeholder={
-              mode === "create"
-                ? "Task name (try: Pay rent tomorrow 9am p1 @finance #Home)"
-                : "Task name"
-            }
-            className="w-full bg-transparent text-sm font-medium text-foreground placeholder:text-muted/70 focus:outline-none"
-          />
+          <div className="-mx-1">
+            <SmartTaskTitleInput
+              id={titleInputId}
+              autoFocus={autoFocus}
+              value={title}
+              tokens={parsedPreview?.tokens ?? []}
+              taskProjectId={effectiveProjectId}
+              canMoveProject={!defaultParentId}
+              onMentionMove={(move) => {
+                if ("sectionId" in move) {
+                  if ("projectId" in move && move.projectId !== undefined) {
+                    setProjectId(move.projectId);
+                  }
+                  setSectionId(move.sectionId ?? null);
+                  setTouchedFields((p) => ({
+                    ...p,
+                    project: true,
+                    section: true,
+                  }));
+                } else if ("projectId" in move) {
+                  setProjectId(move.projectId ?? null);
+                  setSectionId(null);
+                  setTouchedFields((p) => ({
+                    ...p,
+                    project: true,
+                    section: true,
+                  }));
+                }
+              }}
+              onChange={handleTitleChange}
+              onDismissToken={handleDismissToken}
+              onSubmit={handleSubmit}
+              onEscape={handleTitleEscape}
+              placeholder={
+                mode === "create"
+                  ? "Task name (try: Pay rent tomorrow 9am p1 @finance #Home)"
+                  : "Task name (supports tomorrow, p1, @label, #project, every 2 months)"
+              }
+              className="px-1 py-0.5 text-sm leading-7 font-medium"
+              textareaClassName="text-foreground placeholder:text-muted/70"
+            />
+          </div>
 
           <label htmlFor={descInputId} className="sr-only">
             Description
           </label>
-          <textarea
+          <RichDescriptionEditor
             id={descInputId}
-            rows={compact ? 1 : 2}
+            ariaLabel="Description"
             value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                e.preventDefault();
-                handleSubmit();
-              } else if (e.key === "Escape") {
-                e.preventDefault();
-                e.stopPropagation();
-                onCancel();
-              }
-            }}
+            onChange={setDescription}
+            onSubmitShortcut={handleSubmit}
+            onEscape={onCancel}
+            compact
             placeholder="Description"
-            className="w-full resize-none bg-transparent text-xs text-muted placeholder:text-muted/60 focus:outline-none"
+            className="min-h-7 w-full bg-transparent text-xs text-muted"
           />
+          <InlineLinkChips text={title} />
         </div>
-
-        {/* Live smart-parse token preview */}
-        {smartParse && hasParsedPreviewTokens && (
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span className="text-muted">Detected:</span>
-            {parsedPreview?.dueDate && (
-              <span className="rounded-full bg-secondary px-2 py-0.5 font-medium text-foreground">
-                {formatTodoDueLabel(
-                  parsedPreview.dueDate,
-                  parsedPreview.dueTime,
-                  todayIso
-                ).label}
-              </span>
-            )}
-            {parsedPreview?.recurrence && (
-              <span className="rounded-full bg-secondary px-2 py-0.5 font-medium text-primary">
-                {formatRecurrenceLabel(parsedPreview.recurrence)}
-              </span>
-            )}
-            {parsedPreview?.priority && (
-              <span
-                className={`rounded-full px-2 py-0.5 font-medium ${PRIORITY_META[parsedPreview.priority].pillClass}`}
-              >
-                {PRIORITY_META[parsedPreview.priority].short}
-              </span>
-            )}
-            {parsedPreview?.matchedProjectName && (
-              <span className="rounded-full bg-secondary px-2 py-0.5 font-medium text-foreground">
-                #{parsedPreview.matchedProjectName}
-              </span>
-            )}
-            {parsedPreview?.labels.map((lbl) => (
-              <span
-                key={lbl}
-                className="rounded-full bg-secondary px-2 py-0.5 font-medium text-muted"
-              >
-                @{lbl}
-              </span>
-            ))}
-          </div>
-        )}
 
         {/* Metadata action pills */}
         <div className="relative flex flex-wrap items-center gap-1.5">
@@ -417,7 +437,13 @@ export function TodoTaskComposer({
               />
               <span>{dueSummary ? dueSummary.label : "Due date"}</span>
               {effectiveRecurrence && (
-                <Icon name="repeat" className="size-3 text-primary" />
+                <span
+                  title={formatRecurrenceLabel(effectiveRecurrence)}
+                  className="inline-flex items-center gap-1 text-primary"
+                >
+                  <Icon name="repeat" className="size-3" />
+                  <span>{formatRecurrenceLabel(effectiveRecurrence)}</span>
+                </span>
               )}
             </button>
 
@@ -425,7 +451,7 @@ export function TodoTaskComposer({
               <div
                 role="dialog"
                 aria-label="Choose due date"
-                className="absolute start-0 top-full z-40 mt-1 w-64 rounded-lg border border-border bg-canvas p-2.5 shadow-xl"
+                className="absolute start-0 top-full z-40 mt-1 w-72 rounded-lg border border-border bg-canvas p-2.5 shadow-xl"
               >
                 <div className="space-y-1">
                   {todayIso && (
@@ -434,7 +460,7 @@ export function TodoTaskComposer({
                         type="button"
                         onClick={() => {
                           setDueDate(todayIso);
-                          setTouchedFields((p) => ({ ...p, date: true }));
+                          setTouchedFields((p) => ({ ...p, dueDate: true }));
                           setOpenPicker(null);
                         }}
                         className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs text-foreground hover:bg-secondary"
@@ -452,7 +478,7 @@ export function TodoTaskComposer({
                         type="button"
                         onClick={() => {
                           setDueDate(addDaysIso(todayIso, 1));
-                          setTouchedFields((p) => ({ ...p, date: true }));
+                          setTouchedFields((p) => ({ ...p, dueDate: true }));
                           setOpenPicker(null);
                         }}
                         className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs text-foreground hover:bg-secondary"
@@ -473,7 +499,7 @@ export function TodoTaskComposer({
                         type="button"
                         onClick={() => {
                           setDueDate(getNextWeekendIso(todayIso));
-                          setTouchedFields((p) => ({ ...p, date: true }));
+                          setTouchedFields((p) => ({ ...p, dueDate: true }));
                           setOpenPicker(null);
                         }}
                         className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs text-foreground hover:bg-secondary"
@@ -494,7 +520,7 @@ export function TodoTaskComposer({
                         type="button"
                         onClick={() => {
                           setDueDate(getNextWeekMondayIso(todayIso));
-                          setTouchedFields((p) => ({ ...p, date: true }));
+                          setTouchedFields((p) => ({ ...p, dueDate: true }));
                           setOpenPicker(null);
                         }}
                         className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-xs text-foreground hover:bg-secondary"
@@ -520,7 +546,12 @@ export function TodoTaskComposer({
                         setDueDate("");
                         setDueTime("");
                         setRecurrence(undefined);
-                        setTouchedFields((p) => ({ ...p, date: true }));
+                        setTouchedFields((p) => ({
+                          ...p,
+                          dueDate: true,
+                          dueTime: true,
+                          recurrence: true,
+                        }));
                         setOpenPicker(null);
                       }}
                       className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted hover:bg-secondary hover:text-danger"
@@ -540,8 +571,20 @@ export function TodoTaskComposer({
                       aria-label="Custom due date"
                       value={effectiveDueDate}
                       onChange={(e) => {
-                        setDueDate(e.target.value);
-                        setTouchedFields((p) => ({ ...p, date: true }));
+                        const val = e.target.value;
+                        setDueDate(val);
+                        if (!val) {
+                          setDueTime("");
+                          setRecurrence(undefined);
+                          setTouchedFields((p) => ({
+                            ...p,
+                            dueDate: true,
+                            dueTime: true,
+                            recurrence: true,
+                          }));
+                        } else {
+                          setTouchedFields((p) => ({ ...p, dueDate: true }));
+                        }
                       }}
                       className="h-8 min-w-0 flex-1 rounded-md border border-border bg-surface px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-primary"
                     />
@@ -554,46 +597,38 @@ export function TodoTaskComposer({
                         setDueTime(val);
                         if (val && !effectiveDueDate && todayIso) {
                           setDueDate(todayIso);
+                          setTouchedFields((p) => ({
+                            ...p,
+                            dueDate: true,
+                            dueTime: true,
+                          }));
+                        } else {
+                          setTouchedFields((p) => ({ ...p, dueTime: true }));
                         }
-                        setTouchedFields((p) => ({ ...p, date: true }));
                       }}
                       className="h-8 w-24 rounded-md border border-border bg-surface px-1.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-primary"
                     />
                   </div>
 
-                  <div className="flex items-center gap-1.5">
-                    <Icon
-                      name="repeat"
-                      className="size-3.5 shrink-0 text-muted"
-                    />
-                    <select
-                      aria-label="Repeat schedule"
-                      value={recurrenceToPresetId(effectiveRecurrence)}
-                      onChange={(e) => {
-                        const preset = RECURRENCE_PRESETS.find(
-                          (p) => p.id === e.target.value
+                  <TodoRecurrenceControl
+                    value={effectiveRecurrence}
+                    showIcon
+                    onChange={(nextRec) => {
+                      setRecurrence(nextRec);
+                      if (nextRec && !effectiveDueDate && todayIso) {
+                        setDueDate(
+                          getDefaultDueDateForRecurrence(nextRec, todayIso)
                         );
-                        setRecurrence(preset?.value);
-                        if (preset?.value && !effectiveDueDate && todayIso) {
-                          setDueDate(todayIso);
-                        }
-                        setTouchedFields((p) => ({ ...p, date: true }));
-                      }}
-                      className="h-8 w-full rounded-md border border-border bg-surface px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-primary"
-                    >
-                      {RECURRENCE_PRESETS.map((preset) => (
-                        <option key={preset.id} value={preset.id}>
-                          {preset.label}
-                        </option>
-                      ))}
-                      {recurrenceToPresetId(effectiveRecurrence) === "custom" &&
-                        effectiveRecurrence && (
-                          <option value="custom">
-                            {formatRecurrenceLabel(effectiveRecurrence)}
-                          </option>
-                        )}
-                    </select>
-                  </div>
+                        setTouchedFields((p) => ({
+                          ...p,
+                          dueDate: true,
+                          recurrence: true,
+                        }));
+                      } else {
+                        setTouchedFields((p) => ({ ...p, recurrence: true }));
+                      }
+                    }}
+                  />
                 </div>
               </div>
             )}
@@ -758,22 +793,6 @@ export function TodoTaskComposer({
               </div>
             )}
           </div>
-
-          {mode === "create" && (
-            <button
-              type="button"
-              aria-pressed={smartParse}
-              onClick={() => setSmartParse((prev) => !prev)}
-              title="Toggle natural-language parsing (dates, p1-p4, @labels, #project)"
-              className={`inline-flex h-7 items-center gap-1 rounded-md border px-2 text-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-primary ${
-                smartParse
-                  ? "border-primary/40 bg-primary/10 font-medium text-primary"
-                  : "border-border text-muted hover:bg-secondary hover:text-foreground"
-              }`}
-            >
-              <span>Smart parse</span>
-            </button>
-          )}
         </div>
 
         {/* Footer: Project/section selector + Cancel / Save */}
@@ -783,9 +802,12 @@ export function TodoTaskComposer({
               <div className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-1 text-xs">
                 {selectedProjectObj ? (
                   selectedProjectObj.icon ? (
-                    <span aria-hidden="true" className="leading-none">
-                      {selectedProjectObj.icon}
-                    </span>
+                    <ItemIcon
+                      icon={selectedProjectObj.icon}
+                      imageClassName="size-3.5 rounded-sm"
+                      textClassName="leading-none"
+                      compactTextClassName="text-[10px] font-semibold leading-none"
+                    />
                   ) : (
                     <span
                       aria-hidden="true"
@@ -825,7 +847,10 @@ export function TodoTaskComposer({
                 <select
                   aria-label="Section"
                   value={effectiveSectionId ?? ""}
-                  onChange={(e) => setSectionId(e.target.value || null)}
+                  onChange={(e) => {
+                    setSectionId(e.target.value || null);
+                    setTouchedFields((p) => ({ ...p, section: true }));
+                  }}
                   className="h-7 max-w-36 rounded-md border border-border bg-surface px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-primary"
                 >
                   <option value="">No section</option>

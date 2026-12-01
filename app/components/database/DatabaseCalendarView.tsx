@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { Icon } from "../../assets/icons";
+import { ItemIcon } from "../ItemIcon";
 import { PageItemMenu } from "../PageItemMenu";
 import {
   addMonthsPlainDate,
@@ -20,6 +21,7 @@ import {
   todayPlainDate,
 } from "../../lib/database-types";
 import type { Doc } from "../../lib/docs-utils";
+import { buildDocHref } from "../../lib/entity-urls";
 import { useTodayIsoDate } from "../../lib/use-client-date";
 
 interface DatabaseCalendarViewProps {
@@ -221,14 +223,15 @@ export function DatabaseCalendarView({
                         className="group/peekitem relative flex items-center"
                       >
                         <Link
-                          href={`/docs/${doc.id}`}
+                          href={buildDocHref(doc)}
                           className="flex min-w-0 flex-1 items-center gap-1 truncate rounded border border-border bg-surface px-1.5 py-0.5 pe-5 text-[11px] font-medium text-foreground hover:border-primary hover:bg-secondary"
                         >
-                          {doc.icon && (
-                            <span aria-hidden="true" className="shrink-0">
-                              {doc.icon}
-                            </span>
-                          )}
+                          <ItemIcon
+                            icon={doc.icon}
+                            imageClassName="size-3 rounded-sm"
+                            textClassName="leading-none"
+                            compactTextClassName="text-[9px] font-semibold leading-none"
+                          />
                           <span className="truncate">
                             {doc.title.trim() || "Untitled"}
                           </span>

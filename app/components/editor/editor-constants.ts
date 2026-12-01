@@ -171,6 +171,13 @@ export const SLASH_COMMANDS: SlashCommandOption[] = [
     type: "todo-embed",
   },
   {
+    id: "routine",
+    label: "Routine",
+    hint: "Scheduled multi-source task routine",
+    keywords: "routine habit checklist recurring schedule tasks todos embed",
+    type: "routine",
+  },
+  {
     id: "synced-block",
     label: "Synced block",
     hint: "Sync edits across pages",
@@ -214,15 +221,15 @@ export const BLOCK_PLACEHOLDERS: Partial<Record<BlockType, string>> =
   );
 
 export const MARKDOWN_SHORTCUTS: Array<{ pattern: RegExp; type: BlockType }> = [
-  { pattern: /^###\s$/, type: "h3" },
-  { pattern: /^##\s$/, type: "h2" },
-  { pattern: /^#\s$/, type: "h1" },
-  { pattern: /^[-*]\s$/, type: "bullet" },
-  { pattern: /^1\.\s$/, type: "numbered" },
-  { pattern: /^\[\s?\]\s$/, type: "todo" },
-  { pattern: /^>\s$/, type: "quote" },
+  { pattern: /^###[\s\u00A0]/, type: "h3" },
+  { pattern: /^##[\s\u00A0]/, type: "h2" },
+  { pattern: /^#[\s\u00A0]/, type: "h1" },
+  { pattern: /^[-*][\s\u00A0]/, type: "bullet" },
+  { pattern: /^\d+\.[\s\u00A0]/, type: "numbered" },
+  { pattern: /^\[\s?\][\s\u00A0]/, type: "todo" },
+  { pattern: /^>[\s\u00A0]/, type: "quote" },
   { pattern: /^```$/, type: "code" },
-  { pattern: /^---$/, type: "divider" },
+  { pattern: /^---[\s\u00A0]*$/, type: "divider" },
 ];
 
 export const BLOCK_STYLE_MAP: Partial<Record<BlockType, string>> = {

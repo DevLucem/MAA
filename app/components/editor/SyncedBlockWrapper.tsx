@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import { Icon } from "../../assets/icons";
+import { ItemIcon } from "../ItemIcon";
 import { useDocs } from "../../lib/docs-store";
+import { buildDocHref } from "../../lib/entity-urls";
 import { findSyncGroupOccurrences } from "../../lib/synced-blocks";
 import { useDismissible } from "../../lib/use-dismissible";
 
@@ -121,16 +123,22 @@ export function SyncedBlockWrapper({
                   return (
                     <Link
                       key={entry.docId}
-                      href={`/docs/${entry.docId}`}
+                      href={buildDocHref({
+                        id: entry.docId,
+                        title: entry.docTitle,
+                      })}
                       role="menuitem"
                       onClick={() => setLocationsOpen(false)}
                       className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs text-foreground transition-colors hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-none"
                     >
                       <span className="flex min-w-0 items-center gap-1.5">
                         {entry.docIcon ? (
-                          <span aria-hidden="true" className="shrink-0 text-xs">
-                            {entry.docIcon}
-                          </span>
+                          <ItemIcon
+                            icon={entry.docIcon}
+                            imageClassName="size-3.5 rounded-sm"
+                            textClassName="text-xs leading-none"
+                            compactTextClassName="text-[10px] font-semibold leading-none"
+                          />
                         ) : (
                           <Icon
                             name="document"

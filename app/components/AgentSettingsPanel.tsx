@@ -120,17 +120,10 @@ export function AgentSettingsPanel({ onFeedback }: AgentSettingsPanelProps) {
     <form onSubmit={handleSubmit} className="space-y-5" noValidate>
       {/* Multi-Agent Roster & Profile Identity */}
       <section className="space-y-4 rounded-lg border border-border bg-canvas/50 p-4">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="space-y-0.5">
-            <h3 className="text-sm font-semibold text-foreground">
-              Configured Agents
-            </h3>
-            <p className="text-xs text-muted">
-              Select an agent to edit its settings. The{" "}
-              <strong className="font-medium text-foreground">Default</strong>{" "}
-              agent is automatically used whenever you start a new chat.
-            </p>
-          </div>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-foreground">
+            Configured Agents
+          </h3>
 
           <button
             type="button"
@@ -254,21 +247,12 @@ export function AgentSettingsPanel({ onFeedback }: AgentSettingsPanelProps) {
         </div>
       </section>
 
-      {/* Hermes API Server Connection */}
+      {/* Model Server Connection */}
       <section className="space-y-4 rounded-lg border border-border bg-canvas/50 p-4">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="space-y-0.5">
-            <h3 className="text-sm font-semibold text-foreground">
-              Hermes Built-in API Server
-            </h3>
-            <p className="text-xs text-muted">
-              Connect to your local or remote{" "}
-              <code className="rounded bg-secondary px-1 py-0.5 font-mono text-[11px]">
-                hermes gateway
-              </code>{" "}
-              instance using Bearer token authentication.
-            </p>
-          </div>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-foreground">
+            Model Server
+          </h3>
 
           <button
             type="button"

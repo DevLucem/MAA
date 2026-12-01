@@ -1,6 +1,7 @@
 "use client";
 
 import { Icon } from "../../assets/icons";
+import { ItemIcon } from "../ItemIcon";
 import { useFinance } from "../../lib/finance-store";
 import { accountDisplayName } from "../../lib/finance-utils";
 
@@ -36,9 +37,12 @@ export function FinanceTrashList({
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
                   {account.icon ? (
-                    <span aria-hidden="true" className="text-sm leading-none">
-                      {account.icon}
-                    </span>
+                    <ItemIcon
+                      icon={account.icon}
+                      imageClassName="size-3.5 rounded-sm"
+                      textClassName="text-sm leading-none"
+                      compactTextClassName="text-[10px] font-semibold leading-none"
+                    />
                   ) : (
                     <Icon name="wallet" className="size-3.5 shrink-0 text-muted" />
                   )}
