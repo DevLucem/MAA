@@ -1,6 +1,8 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import {
+  type ChangeEvent,
   type KeyboardEvent,
   useCallback,
   useEffect,
@@ -11,6 +13,8 @@ import {
 } from "react";
 import { Icon } from "../../assets/icons";
 import { FULL_MONTHS, parsePlainDate } from "../../lib/database-types";
+import { parseProjectImport } from "../../lib/entity-transfer";
+import { buildTodoProjectSlugHref } from "../../lib/entity-urls";
 import { useTodos } from "../../lib/todos-store";
 import {
   addDaysIso,
@@ -79,9 +83,14 @@ const DEFAULT_TODOS_LAYOUTS: Record<TodosRangeTab, TodoViewLayout> = {
 
 /** Main Todos page (/todos) with full-width Day, Week, and Month tabs plus List/Board switcher. */
 export function TodosTodayView() {
+  const router = useRouter();
   const todayIso = useTodayIsoDate() ?? "";
-  const { hydrated, tasks, activeTasks } = useTodos();
+  const { hydrated, tasks, activeTasks, openProjectDialog, importProject } =
+    useTodos();
   const uiPrefs = useUiPrefs();
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [importError, setImportError] = useState<string | null>(null);
 
   const baseId = useId();
   const activeTab: TodosRangeTab = uiPrefs.todosActiveTab ?? "day";
@@ -253,6 +262,27 @@ export function TodosTodayView() {
     }
   };
 
+  const handleImportFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
+    setImportError(null);
+    try {
+      const text = await file.text();
+      const parsed = parseProjectImport(text);
+      if (!parsed.ok) {
+        setImportError(parsed.error);
+        return;
+      }
+      const { rootProject } = importProject(parsed.bundle);
+      if (rootProject) {
+        router.push(buildTodoProjectSlugHref(rootProject));
+      }
+    } catch {
+      setImportError("Could not read the selected file.");
+    }
+  };
+
   if (!hydrated || !todayIso) {
     return (
       <div className="w-full px-4 py-6 text-sm text-muted sm:px-8 lg:px-10">
@@ -318,6 +348,30 @@ export function TodosTodayView() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={(e) => void handleImportFile(e)}
+              className="sr-only"
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              <Icon name="upload" className="size-3.5" />
+              <span>Import</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openProjectDialog({ mode: "create" })}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              <Icon name="plus" className="size-3.5" />
+              <span>New project</span>
+            </button>
+
             {/* List | Board view switcher */}
             <div
               role="group"
@@ -436,6 +490,23 @@ export function TodosTodayView() {
           })}
         </div>
       </header>
+
+      {importError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-lg border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-xs text-danger"
+        >
+          <span>{importError}</span>
+          <button
+            type="button"
+            aria-label="Dismiss import error"
+            onClick={() => setImportError(null)}
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded text-danger hover:bg-danger/15 focus-visible:outline-2 focus-visible:outline-primary"
+          >
+            <Icon name="x" className="size-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Tab Panels wrapper (no gap between panels; hidden="until-found" on inactive panels) */}
       <div>

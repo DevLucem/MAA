@@ -543,6 +543,7 @@ export function AppToolbar({
           account={activeFinanceAccount}
           copiedLabel={copiedLabel}
           onCopyLink={handleCopyLink}
+          onFlashLabel={flashCopied}
         />
       )}
 

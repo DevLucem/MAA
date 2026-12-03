@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useId, useMemo, useState } from "react";
+import { type ChangeEvent, useId, useMemo, useRef, useState } from "react";
 import { Icon } from "../assets/icons";
 import { useDocs } from "../lib/docs-store";
 import { getDocStats, getWorkspaceInsights } from "../lib/docs-utils";
+import { parsePageImport } from "../lib/entity-transfer";
 import { buildDocHref } from "../lib/entity-urls";
 import { useTodayIsoDate } from "../lib/use-client-date";
 import { ItemIcon } from "./ItemIcon";
@@ -14,9 +15,11 @@ import { ItemIcon } from "./ItemIcon";
 export function DocsDashboard() {
   const searchId = useId();
   const router = useRouter();
-  const { docs, createDoc, toggleTodo, deleteDoc } = useDocs();
+  const { docs, createDoc, importPage, toggleTodo, deleteDoc } = useDocs();
 
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
+  const [importError, setImportError] = useState<string | null>(null);
   const todayPrefix = useTodayIsoDate() ?? "";
 
   const statsByDocId = useMemo(
@@ -54,6 +57,27 @@ export function DocsDashboard() {
     router.push(buildDocHref(created));
   };
 
+  const handleImportFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
+    setImportError(null);
+    try {
+      const text = await file.text();
+      const parsed = parsePageImport(text);
+      if (!parsed.ok) {
+        setImportError(parsed.error);
+        return;
+      }
+      const { rootDoc } = importPage(parsed.bundle);
+      if (rootDoc) {
+        router.push(buildDocHref(rootDoc));
+      }
+    } catch {
+      setImportError("Could not read the selected file.");
+    }
+  };
+
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-8 lg:px-12">
       {/* Page Header */}
@@ -64,15 +88,49 @@ export function DocsDashboard() {
             Workspace documents, writing metrics, and open action items.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={handleCreateDoc}
-          className="primary inline-flex h-9 items-center gap-1.5 rounded-md px-3 text-sm font-medium transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-        >
-          <Icon name="plus" className="size-4" />
-          New document
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={(e) => void handleImportFile(e)}
+            className="sr-only"
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border px-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            <Icon name="upload" className="size-4" />
+            Import
+          </button>
+          <button
+            type="button"
+            onClick={handleCreateDoc}
+            className="primary inline-flex h-9 items-center gap-1.5 rounded-md px-3 text-sm font-medium transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            <Icon name="plus" className="size-4" />
+            New document
+          </button>
+        </div>
       </div>
+
+      {importError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-lg border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-xs text-danger"
+        >
+          <span>{importError}</span>
+          <button
+            type="button"
+            aria-label="Dismiss import error"
+            onClick={() => setImportError(null)}
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded text-danger hover:bg-danger/15 focus-visible:outline-2 focus-visible:outline-primary"
+          >
+            <Icon name="x" className="size-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* 4 Insight KPI Cards */}
       <section

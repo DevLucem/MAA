@@ -3,6 +3,12 @@
 import { useRouter } from "next/navigation";
 import { type CSSProperties, useId } from "react";
 import { Icon } from "../../assets/icons";
+import {
+  buildEntityExportFilename,
+  buildProjectExportBundle,
+  downloadJsonFile,
+  serializeProjectExport,
+} from "../../lib/entity-transfer";
 import { buildTodoProjectSlugHref } from "../../lib/entity-urls";
 import { useTodos } from "../../lib/todos-store";
 import {
@@ -31,6 +37,9 @@ export function TodosToolbarActions({
   const router = useRouter();
   const {
     projects,
+    sections,
+    labels,
+    tasks,
     countByProject,
     openQuickAdd,
     openProjectDialog,
@@ -204,6 +213,34 @@ export function TodosToolbarActions({
               >
                 <Icon name="link" className="size-3.5 text-muted" />
                 <span>Copy project link</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const bundle = buildProjectExportBundle(
+                    project.id,
+                    projects,
+                    sections,
+                    labels,
+                    tasks
+                  );
+                  closeMenu();
+                  if (!bundle) {
+                    onFlashLabel?.("Export failed");
+                    return;
+                  }
+                  const filename = buildEntityExportFilename(
+                    "project",
+                    project.name
+                  );
+                  downloadJsonFile(filename, serializeProjectExport(bundle));
+                  onFlashLabel?.("Exported project");
+                }}
+                className={menuItemClass}
+              >
+                <Icon name="download" className="size-3.5 text-muted" />
+                <span>Export</span>
               </button>
 
               <hr className="my-1 border-border" />

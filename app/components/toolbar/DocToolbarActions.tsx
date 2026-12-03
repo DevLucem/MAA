@@ -18,6 +18,12 @@ import {
   docToMarkdown,
   formatEditedTime,
 } from "../../lib/docs-utils";
+import {
+  buildEntityExportFilename,
+  buildPageExportBundle,
+  downloadJsonFile,
+  serializePageExport,
+} from "../../lib/entity-transfer";
 import { buildDocHref } from "../../lib/entity-urls";
 import {
   positionPopoverBelowEnd,
@@ -43,7 +49,8 @@ export function DocToolbarActions({
   onFlashLabel,
 }: DocToolbarActionsProps) {
   const router = useRouter();
-  const { createDoc, updateDoc, duplicateDoc, toggleFavorite } = useDocs();
+  const { docs, databases, createDoc, updateDoc, duplicateDoc, toggleFavorite } =
+    useDocs();
   const moveToTrash = useMoveToTrash();
 
   const shareTriggerId = useId();
@@ -81,6 +88,17 @@ export function DocToolbarActions({
       onFlashLabel("Copy failed");
     }
   }, [activeDoc, onFlashLabel]);
+
+  const handleExportPage = useCallback(() => {
+    const bundle = buildPageExportBundle(activeDoc.id, docs, databases);
+    if (!bundle) {
+      onFlashLabel("Export failed");
+      return;
+    }
+    const filename = buildEntityExportFilename("page", activeDoc.title);
+    downloadJsonFile(filename, serializePageExport(bundle));
+    onFlashLabel("Exported page");
+  }, [activeDoc.id, activeDoc.title, databases, docs, onFlashLabel]);
 
   // Invoker + anchor-positioning fallback for Share popover
   useEffect(() => {
@@ -308,6 +326,19 @@ export function DocToolbarActions({
             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm text-foreground transition-colors hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-none"
           >
             Copy as Markdown
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              handleExportPage();
+              closeMenu();
+              menuTriggerRef.current?.focus({
+                focusVisible: false,
+              } as FocusOptions);
+            }}
+            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm text-foreground transition-colors hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-none"
+          >
+            Export
           </button>
           <hr className="my-1 border-border" />
           <button

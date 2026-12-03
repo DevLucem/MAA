@@ -16,6 +16,10 @@ import {
   prepareTodosImport,
   type WorkspaceTodosExport,
 } from "./docs-transfer";
+import {
+  prepareProjectImport,
+  type ProjectExportBundle,
+} from "./entity-transfer";
 import { createId } from "./docs-utils";
 import {
   collectProjectSubtree,
@@ -175,6 +179,12 @@ interface TodosContextValue {
     data: WorkspaceTodosExport,
     mode: ImportMode
   ) => { projectsCount: number; tasksCount: number; labelsCount: number };
+  importProject: (bundle: ProjectExportBundle) => {
+    rootProject: TodoProject | null;
+    projectsCount: number;
+    tasksCount: number;
+    labelsCount: number;
+  };
 }
 
 const TodosContext = createContext<TodosContextValue | null>(null);
@@ -1204,6 +1214,33 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
     [allLabels, allProjects, allSections, allTasks]
   );
 
+  const importProject = useCallback(
+    (bundle: ProjectExportBundle) => {
+      const next = prepareProjectImport(
+        {
+          projects: allProjects,
+          sections: allSections,
+          labels: allLabels,
+          tasks: allTasks,
+        },
+        bundle
+      );
+
+      setAllProjects(next.state.projects);
+      setAllSections(next.state.sections);
+      setAllLabels(next.state.labels);
+      setAllTasks(next.state.tasks);
+
+      return {
+        rootProject: next.rootProject,
+        projectsCount: bundle.projects.length,
+        tasksCount: bundle.tasks.length,
+        labelsCount: bundle.labels.length,
+      };
+    },
+    [allLabels, allProjects, allSections, allTasks]
+  );
+
   const value = useMemo<TodosContextValue>(
     () => ({
       hydrated,
@@ -1255,6 +1292,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       dismissToast,
       getExportSnapshot,
       importTodos,
+      importProject,
     }),
     [
       hydrated,
@@ -1306,6 +1344,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       dismissToast,
       getExportSnapshot,
       importTodos,
+      importProject,
     ]
   );
 

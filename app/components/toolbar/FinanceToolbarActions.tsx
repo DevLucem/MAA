@@ -3,6 +3,12 @@
 import { useRouter } from "next/navigation";
 import { type CSSProperties, useId } from "react";
 import { Icon } from "../../assets/icons";
+import {
+  buildAccountExportBundle,
+  buildEntityExportFilename,
+  downloadJsonFile,
+  serializeAccountExport,
+} from "../../lib/entity-transfer";
 import { buildFinanceAccountHref } from "../../lib/entity-urls";
 import { useFinance } from "../../lib/finance-store";
 import type { FinanceAccount } from "../../lib/finance-utils";
@@ -16,14 +22,18 @@ export function FinanceToolbarActions({
   account,
   copiedLabel,
   onCopyLink,
+  onFlashLabel,
 }: {
   account: FinanceAccount;
   copiedLabel: string | null;
   onCopyLink: () => Promise<void>;
+  onFlashLabel?: (label: string) => void;
 }) {
   const router = useRouter();
   const {
     accounts,
+    transactions,
+    recurringRules,
     createAccount,
     moveAccountToTrash,
     includeSubAccounts,
@@ -116,6 +126,28 @@ export function FinanceToolbarActions({
             className={menuItemClass}
           >
             New sub-account
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const bundle = buildAccountExportBundle(
+                account.id,
+                accounts,
+                transactions,
+                recurringRules
+              );
+              closeMenu();
+              if (!bundle) {
+                onFlashLabel?.("Export failed");
+                return;
+              }
+              const filename = buildEntityExportFilename("account", account.name);
+              downloadJsonFile(filename, serializeAccountExport(bundle));
+              onFlashLabel?.("Exported account");
+            }}
+            className={menuItemClass}
+          >
+            Export
           </button>
           <hr className="my-1 border-border" />
           <button

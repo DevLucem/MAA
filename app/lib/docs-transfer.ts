@@ -166,7 +166,7 @@ export function buildExportFilename(date = new Date()): string {
   return `maa-workspace-${year}-${month}-${day}.json`;
 }
 
-function sanitizeImportedDatabase(raw: unknown): InlineDatabase | null {
+export function sanitizeImportedDatabase(raw: unknown): InlineDatabase | null {
   const normalized = normalizeDatabase(raw);
   if (!normalized) return null;
 
@@ -330,7 +330,7 @@ export function prepareFinanceImport(
   };
 }
 
-function repairTaskLinks(
+export function repairTaskLinks(
   tasks: TodoTask[],
   validProjectIds: ReadonlySet<string>,
   sectionById: ReadonlyMap<string, TodoSection>
@@ -1009,7 +1009,7 @@ export function parseWorkspaceImport(
   };
 }
 
-function collectSyncGroupIdsFromBlocks(
+export function collectSyncGroupIdsFromBlocks(
   blocks: DocBlock[],
   target: Set<string>
 ) {
@@ -1025,7 +1025,7 @@ function collectSyncGroupIdsFromBlocks(
   }
 }
 
-function remapImportedBlocks(
+export function remapImportedBlocks(
   blocks: DocBlock[],
   docIdMap: Map<string, string>,
   dbIdMap: Map<string, string>,

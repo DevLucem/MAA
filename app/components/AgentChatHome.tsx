@@ -547,21 +547,51 @@ export function AgentChatHome() {
                                     onClick={() =>
                                       void approveRun(
                                         message.pendingInteraction!.runId,
-                                        true,
-                                        message.id
+                                        "once",
+                                        message.id,
+                                        message.pendingInteraction!.approvalId
                                       )
                                     }
                                     className="primary inline-flex h-8 items-center rounded-md px-3 text-xs font-medium hover:opacity-90 focus-visible:outline-2 focus-visible:outline-primary"
                                   >
-                                    Approve Action
+                                    Approve once
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() =>
                                       void approveRun(
                                         message.pendingInteraction!.runId,
-                                        false,
-                                        message.id
+                                        "session",
+                                        message.id,
+                                        message.pendingInteraction!.approvalId
+                                      )
+                                    }
+                                    className="inline-flex h-8 items-center rounded-md border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary"
+                                  >
+                                    Session
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void approveRun(
+                                        message.pendingInteraction!.runId,
+                                        "always",
+                                        message.id,
+                                        message.pendingInteraction!.approvalId
+                                      )
+                                    }
+                                    className="inline-flex h-8 items-center rounded-md border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary"
+                                  >
+                                    Always
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void approveRun(
+                                        message.pendingInteraction!.runId,
+                                        "deny",
+                                        message.id,
+                                        message.pendingInteraction!.approvalId
                                       )
                                     }
                                     className="inline-flex h-8 items-center rounded-md border border-danger/40 bg-danger/10 px-3 text-xs font-medium text-danger hover:bg-danger/20 focus-visible:outline-2 focus-visible:outline-danger"

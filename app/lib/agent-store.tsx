@@ -21,6 +21,7 @@ import {
   DEFAULT_HERMES_CONFIG,
   type HermesAgentConfig,
   type HermesAgentProfile,
+  type HermesApprovalChoice,
   normalizeAgentProfile,
   normalizeAgentProfiles,
   normalizeAgentSessions,
@@ -123,8 +124,9 @@ interface AgentContextValue {
   stopRun: (targetRunId?: string) => Promise<void>;
   approveRun: (
     runId: string,
-    approved: boolean,
-    msgId?: string
+    choice: HermesApprovalChoice,
+    msgId?: string,
+    approvalId?: string
   ) => Promise<void>;
   clarifyRun: (runId: string, answer: string, msgId?: string) => Promise<void>;
   widgetMode: AgentWidgetMode;
@@ -864,24 +866,34 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
   );
 
   const approveRun = useCallback(
-    async (runId: string, approved: boolean, msgId?: string) => {
+    async (
+      runId: string,
+      choice: HermesApprovalChoice,
+      msgId?: string,
+      approvalId?: string
+    ) => {
       try {
-        await submitHermesRunApproval(
-          config,
-          runId,
-          approved,
-          undefined,
-          activeSession.sessionKey
-        );
+        await submitHermesRunApproval(config, runId, choice, {
+          approvalId,
+          sessionKey: activeSession.sessionKey,
+        });
+        const label =
+          choice === "deny"
+            ? "Denied"
+            : choice === "once"
+              ? "Approved once"
+              : choice === "session"
+                ? "Approved for session"
+                : "Always approved";
         setRunControlFeedback(
-          `Submitted ${approved ? "approval" : "denial"} via POST /v1/runs/${runId}/approval.`
+          `Submitted "${choice}" via POST /v1/runs/${runId}/approval.`
         );
         if (msgId) {
           appendOrUpdateAssistantMessage(activeSession.id, msgId, (m) => ({
             ...m,
-            status: "done",
+            status: isStreaming ? "streaming" : "done",
             pendingInteraction: undefined,
-            content: `${m.content}\n\n[${approved ? "Approved" : "Denied"} tool execution for run ${runId}]`,
+            content: `${m.content}${m.content ? "\n\n" : ""}[${label} for run ${runId}]`,
           }));
         }
       } catch (error) {
@@ -897,6 +909,7 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
       activeSession.sessionKey,
       appendOrUpdateAssistantMessage,
       config,
+      isStreaming,
     ]
   );
 

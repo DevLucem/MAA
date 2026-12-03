@@ -14,6 +14,10 @@ import {
   prepareFinanceImport,
   type WorkspaceFinanceExport,
 } from "./docs-transfer";
+import {
+  type AccountExportBundle,
+  prepareAccountImport,
+} from "./entity-transfer";
 import { createId } from "./docs-utils";
 import {
   buildTransaction,
@@ -103,6 +107,12 @@ interface FinanceContextValue {
     data: WorkspaceFinanceExport,
     mode: ImportMode
   ) => {
+    accountsCount: number;
+    transactionsCount: number;
+    recurringCount: number;
+  };
+  importAccount: (bundle: AccountExportBundle) => {
+    rootAccount: FinanceAccount | null;
     accountsCount: number;
     transactionsCount: number;
     recurringCount: number;
@@ -555,6 +565,33 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     [allAccounts, allTransactions, allRecurring, lastCurrency, includeSubAccounts]
   );
 
+  const importAccount = useCallback(
+    (bundle: AccountExportBundle) => {
+      const next = prepareAccountImport(
+        {
+          accounts: allAccounts,
+          transactions: allTransactions,
+          recurring: allRecurring,
+          lastCurrency,
+          includeSubAccounts,
+        },
+        bundle
+      );
+
+      setAllAccounts(next.state.accounts);
+      setAllTransactions(next.state.transactions);
+      setAllRecurring(next.state.recurring);
+
+      return {
+        rootAccount: next.rootAccount,
+        accountsCount: bundle.accounts.length,
+        transactionsCount: bundle.transactions.length,
+        recurringCount: bundle.recurring.length,
+      };
+    },
+    [allAccounts, allTransactions, allRecurring, lastCurrency, includeSubAccounts]
+  );
+
   const value = useMemo<FinanceContextValue>(
     () => ({
       hydrated,
@@ -591,6 +628,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       closeTransactionDialog,
       getExportSnapshot,
       importFinance,
+      importAccount,
     }),
     [
       hydrated,
@@ -626,6 +664,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       closeTransactionDialog,
       getExportSnapshot,
       importFinance,
+      importAccount,
     ]
   );
 

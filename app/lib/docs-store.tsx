@@ -31,6 +31,7 @@ import {
   prepareImportState,
   type WorkspaceExportBundle,
 } from "./docs-transfer";
+import { type PageExportBundle, preparePageImport } from "./entity-transfer";
 import { createId, type Doc, type DocBlock, type MoveDocTarget } from "./docs-utils";
 import {
   cloneDatabaseForUnsync,
@@ -114,6 +115,9 @@ interface DocsContextValue {
     bundle: WorkspaceExportBundle,
     mode: ImportMode
   ) => { docsCount: number; databasesCount: number };
+  importPage: (
+    bundle: PageExportBundle
+  ) => { rootDoc: Doc | null; docsCount: number; databasesCount: number };
   syncedClipboardId: string | null;
   ensureBlockSynced: (docId: string, blockId: string) => string | null;
   copyBlockAsSynced: (docId: string, blockId: string) => string | null;
@@ -896,6 +900,20 @@ export function DocsProvider({ children }: { children: React.ReactNode }) {
     [allDatabases, allDocs]
   );
 
+  const importPage = useCallback(
+    (bundle: PageExportBundle) => {
+      const next = preparePageImport(allDocs, allDatabases, bundle);
+      setAllDocs(next.docs);
+      setAllDatabases(next.databases);
+      return {
+        rootDoc: next.rootDoc,
+        docsCount: bundle.docs.length,
+        databasesCount: bundle.databases.length,
+      };
+    },
+    [allDatabases, allDocs]
+  );
+
   const ensureBlockSynced = useCallback(
     (docId: string, blockId: string): string | null => {
       const targetDoc = docs.find((doc) => doc.id === docId);
@@ -1107,6 +1125,7 @@ export function DocsProvider({ children }: { children: React.ReactNode }) {
       updateDocProperty,
       getExportSnapshot,
       importWorkspace,
+      importPage,
       syncedClipboardId,
       ensureBlockSynced,
       copyBlockAsSynced,
@@ -1130,6 +1149,7 @@ export function DocsProvider({ children }: { children: React.ReactNode }) {
       getExportSnapshot,
       hydrated,
       hydratedRevision,
+      importPage,
       importWorkspace,
       insertSyncedBlock,
       moveDoc,

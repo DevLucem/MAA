@@ -47,9 +47,12 @@ export interface AgentToolStep {
   output?: string;
 }
 
+export type HermesApprovalChoice = "once" | "session" | "always" | "deny";
+
 export interface PendingRunInteraction {
   type: "approval" | "clarify";
   runId: string;
+  approvalId?: string;
   prompt: string;
   toolName?: string;
   command?: string;
@@ -699,22 +702,25 @@ export async function stopHermesRun(
 export async function submitHermesRunApproval(
   config: HermesAgentConfig,
   runId: string,
-  approved: boolean,
-  reason?: string,
-  sessionKey?: string
+  choice: HermesApprovalChoice,
+  options?: {
+    approvalId?: string;
+    reason?: string;
+    sessionKey?: string;
+  }
 ): Promise<unknown> {
   const { url, headers } = buildHermesRequestUrlAndHeaders(
     config,
     `/v1/runs/${encodeURIComponent(runId)}/approval`,
-    sessionKey
+    options?.sessionKey
   );
   const response = await fetch(url, {
     method: "POST",
     headers,
     body: JSON.stringify({
-      approved,
-      decision: approved ? "approve" : "deny",
-      ...(reason ? { reason, comment: reason } : {}),
+      choice,
+      ...(options?.approvalId ? { approval_id: options.approvalId } : {}),
+      ...(options?.reason ? { reason: options.reason } : {}),
     }),
   });
   if (!response.ok) {
@@ -874,9 +880,14 @@ function processSseEventPayload(
     parsed.requires_approval === true
   ) {
     const activeRunId = runId || (typeof parsed.id === "string" ? parsed.id : "current");
+    const approvalId =
+      (typeof parsed.approval_id === "string" && parsed.approval_id) ||
+      (typeof parsed.approvalId === "string" && parsed.approvalId) ||
+      undefined;
     callbacks.onInteractionRequired?.({
       type: "approval",
       runId: activeRunId,
+      approvalId,
       prompt:
         (typeof parsed.prompt === "string" && parsed.prompt) ||
         (typeof parsed.message === "string" && parsed.message) ||

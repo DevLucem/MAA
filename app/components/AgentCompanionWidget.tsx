@@ -321,27 +321,57 @@ function MiniAgentChatPanel({ mode }: { mode: "floating" | "sidebar" }) {
                         {message.pendingInteraction.prompt}
                       </p>
                       {message.pendingInteraction.type === "approval" ? (
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() =>
                               void approveRun(
                                 message.pendingInteraction!.runId,
-                                true,
-                                message.id
+                                "once",
+                                message.id,
+                                message.pendingInteraction!.approvalId
                               )
                             }
                             className="primary inline-flex h-7 items-center rounded px-2.5 text-[11px] font-medium hover:opacity-90 focus-visible:outline-2 focus-visible:outline-primary"
                           >
-                            Approve
+                            Once
                           </button>
                           <button
                             type="button"
                             onClick={() =>
                               void approveRun(
                                 message.pendingInteraction!.runId,
-                                false,
-                                message.id
+                                "session",
+                                message.id,
+                                message.pendingInteraction!.approvalId
+                              )
+                            }
+                            className="inline-flex h-7 items-center rounded border border-border bg-surface px-2 text-[11px] font-medium text-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary"
+                          >
+                            Session
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void approveRun(
+                                message.pendingInteraction!.runId,
+                                "always",
+                                message.id,
+                                message.pendingInteraction!.approvalId
+                              )
+                            }
+                            className="inline-flex h-7 items-center rounded border border-border bg-surface px-2 text-[11px] font-medium text-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary"
+                          >
+                            Always
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void approveRun(
+                                message.pendingInteraction!.runId,
+                                "deny",
+                                message.id,
+                                message.pendingInteraction!.approvalId
                               )
                             }
                             className="inline-flex h-7 items-center rounded border border-danger/40 bg-danger/10 px-2.5 text-[11px] font-medium text-danger hover:bg-danger/20 focus-visible:outline-2 focus-visible:outline-danger"
