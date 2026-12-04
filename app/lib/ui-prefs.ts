@@ -20,6 +20,8 @@ export interface UiPrefs {
   todosCollapsedIds?: string[];
   todosActiveTab?: UiTodoRange;
   todosLayoutsByTab?: Record<UiTodoRange, UiTodoLayout>;
+  todosShowSlots?: boolean;
+  todosShowAllSlotOccurrences?: boolean;
   agentActiveSessionId?: string;
   agentActiveAgentId?: string;
   agentWidgetMode?: UiAgentWidgetMode;
@@ -91,6 +93,12 @@ function normalizeUiPrefs(raw: unknown): UiPrefs {
       week: validLayout(rawLayouts.week, "board"),
       month: validLayout(rawLayouts.month, "board"),
     };
+  }
+  if (typeof obj.todosShowSlots === "boolean") {
+    prefs.todosShowSlots = obj.todosShowSlots;
+  }
+  if (typeof obj.todosShowAllSlotOccurrences === "boolean") {
+    prefs.todosShowAllSlotOccurrences = obj.todosShowAllSlotOccurrences;
   }
 
   if (typeof obj.agentActiveSessionId === "string" && obj.agentActiveSessionId) {

@@ -31,6 +31,7 @@ import {
   normalizeSection,
   normalizeTask,
   repairProjectHierarchy,
+  repairSectionHierarchy,
   type TodoLabel,
   type TodoProject,
   type TodoSection,
@@ -696,7 +697,9 @@ export function buildProjectExportBundle(
       return next;
     });
 
-  const exportedSections = sections.filter((s) => subtreeIds.has(s.projectId));
+  const exportedSections = sections.filter(
+    (s) => s.projectId !== null && subtreeIds.has(s.projectId)
+  );
   const exportedTasks = tasks.filter(
     (t) => t.projectId !== null && subtreeIds.has(t.projectId)
   );
@@ -781,7 +784,9 @@ export function parseProjectImport(
         exportedAt: ws.data.bundle.exportedAt,
         rootProjectId: rootProj.id,
         projects: activeProjects,
-        sections: todos.sections.filter((s) => activeIds.has(s.projectId)),
+        sections: todos.sections.filter(
+          (s) => s.projectId !== null && activeIds.has(s.projectId)
+        ),
         labels: todos.labels,
         tasks: todos.tasks.filter(
           (t) => t.projectId !== null && activeIds.has(t.projectId)
@@ -840,6 +845,7 @@ export function parseProjectImport(
     if (
       !norm ||
       seenSectionIds.has(norm.id) ||
+      norm.projectId === null ||
       !validProjectIds.has(norm.projectId)
     ) {
       continue;
@@ -847,7 +853,8 @@ export function parseProjectImport(
     seenSectionIds.add(norm.id);
     sections.push(norm);
   }
-  const sectionById = new Map(sections.map((s) => [s.id, s]));
+  const repairedSections = repairSectionHierarchy(sections);
+  const sectionById = new Map(repairedSections.map((s) => [s.id, s]));
 
   const labelsMap = new Map<string, TodoLabel>();
   for (const rawLbl of Array.isArray(obj.labels) ? obj.labels : []) {
@@ -891,7 +898,7 @@ export function parseProjectImport(
           : new Date().toISOString(),
       rootProjectId,
       projects: repairedProjects,
-      sections,
+      sections: repairedSections,
       labels: [...labelsMap.values()],
       tasks: repairTaskLinks(tasksList, validProjectIds, sectionById),
     },
@@ -926,18 +933,34 @@ export function prepareProjectImport(
   });
 
   const sectionIdMap = new Map<string, string>();
-  const remappedSections: TodoSection[] = [];
+  const keptSections: Array<{ section: TodoSection; nextProjectId: string }> = [];
   for (const section of bundle.sections) {
+    if (!section.projectId) continue;
     const nextProjectId = projectIdMap.get(section.projectId);
     if (!nextProjectId) continue;
     const nextId = createId();
     sectionIdMap.set(section.id, nextId);
-    remappedSections.push({
-      ...section,
-      id: nextId,
-      projectId: nextProjectId,
-    });
+    keptSections.push({ section, nextProjectId });
   }
+  const remappedSections: TodoSection[] = keptSections.map(
+    ({ section, nextProjectId }) => {
+      const nextId = sectionIdMap.get(section.id)!;
+      const nextParentId = section.parentId
+        ? sectionIdMap.get(section.parentId)
+        : undefined;
+      const next: TodoSection = {
+        ...section,
+        id: nextId,
+        projectId: nextProjectId,
+      };
+      if (nextParentId && nextParentId !== nextId) {
+        next.parentId = nextParentId;
+      } else {
+        delete next.parentId;
+      }
+      return next;
+    }
+  );
 
   const taskIdMap = new Map<string, string>();
   for (const task of bundle.tasks) {
@@ -980,7 +1003,10 @@ export function prepareProjectImport(
     ...current.projects,
     ...remappedProjects,
   ]);
-  const mergedSections = [...current.sections, ...remappedSections];
+  const mergedSections = repairSectionHierarchy([
+    ...current.sections,
+    ...remappedSections,
+  ]);
   const validProjectIds = new Set(mergedProjects.map((p) => p.id));
   const sectionById = new Map(mergedSections.map((s) => [s.id, s]));
 

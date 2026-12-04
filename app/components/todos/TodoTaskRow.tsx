@@ -12,11 +12,13 @@ import {
 import { useTodos } from "../../lib/todos-store";
 import {
   addDaysIso,
+  buildTodoInboxHref,
   buildTodoProjectHref,
   flattenProjectTree,
   formatRecurrenceLabel,
   formatTodoDueLabel,
   getNextWeekMondayIso,
+  getSectionPathLabel,
   PRIORITY_META,
   projectDisplayName,
   type TodoPriority,
@@ -83,12 +85,16 @@ export function TodoTaskRow({
   useDismissible(moreMenuOpen, [moreMenuRef], () => setMoreMenuOpen(false));
 
   const project = task.projectId ? getProject(task.projectId) : undefined;
-  const section =
-    task.sectionId && task.projectId
-      ? sections.find(
-          (s) => s.id === task.sectionId && s.projectId === task.projectId
-        )
-      : undefined;
+  const containerSections = useMemo(
+    () => sections.filter((s) => s.projectId === task.projectId),
+    [sections, task.projectId]
+  );
+  const section = task.sectionId
+    ? containerSections.find((s) => s.id === task.sectionId)
+    : undefined;
+  const sectionLabel = section
+    ? getSectionPathLabel(containerSections, section.id)
+    : undefined;
   const flattenedProjects = useMemo(
     () => flattenProjectTree(projects),
     [projects]
@@ -152,7 +158,7 @@ export function TodoTaskRow({
       <div className="flex items-start gap-2.5">
         <label
           htmlFor={checkboxId}
-          className="inline-flex size-11 -m-3 shrink-0 cursor-pointer items-center justify-center"
+          className="relative mt-[2px] inline-flex size-4 shrink-0 cursor-pointer items-center justify-center before:absolute before:-inset-2"
         >
           <input
             id={checkboxId}
@@ -165,7 +171,7 @@ export function TodoTaskRow({
                 : `Complete "${task.title}"`
             }
             onChange={() => toggleTaskComplete(task.id)}
-            className="todo-checkbox text-base"
+            className="todo-checkbox text-sm"
           />
         </label>
 
@@ -179,7 +185,7 @@ export function TodoTaskRow({
                 className="absolute inset-0 rounded focus-visible:outline-2 focus-visible:outline-primary"
               />
               <span
-                className={`pointer-events-none relative block text-sm leading-snug ${
+                className={`pointer-events-none relative block text-sm leading-5 ${
                   task.completed
                     ? "text-muted line-through"
                     : "font-normal text-foreground"
@@ -578,12 +584,18 @@ export function TodoTaskRow({
                 </Link>
               )}
 
-              {showSection && !showProject && section && task.projectId && (
+              {showSection && !showProject && section && (
                 <Link
-                  href={buildTodoProjectHref(project ?? task.projectId, section)}
+                  href={
+                    task.projectId
+                      ? buildTodoProjectHref(project ?? task.projectId, section)
+                      : buildTodoInboxHref(section)
+                  }
                   className="ms-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted transition-colors hover:bg-secondary hover:text-foreground"
                 >
-                  <span className="max-w-32 truncate">{section.name}</span>
+                  <span className="max-w-40 truncate">
+                    {sectionLabel ?? section.name}
+                  </span>
                 </Link>
               )}
             </div>
@@ -598,7 +610,7 @@ export function TodoTaskRow({
                   : null;
                 return (
                   <li key={sub.id} className="flex items-center gap-2 py-0.5">
-                    <label className="inline-flex size-8 -m-1.5 shrink-0 cursor-pointer items-center justify-center">
+                    <label className="relative inline-flex size-3.5 shrink-0 cursor-pointer items-center justify-center before:absolute before:-inset-2">
                       <input
                         type="checkbox"
                         checked={sub.completed}
@@ -609,7 +621,7 @@ export function TodoTaskRow({
                             : `Complete "${sub.title}"`
                         }
                         onChange={() => toggleTaskComplete(sub.id)}
-                        className="todo-checkbox text-sm"
+                        className="todo-checkbox text-xs"
                       />
                     </label>
                     <button

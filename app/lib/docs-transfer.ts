@@ -31,12 +31,15 @@ import {
   normalizeLabelName,
   normalizeProject,
   normalizeSection,
+  normalizeSlot,
   normalizeTask,
   repairProjectHierarchy,
+  repairSectionHierarchy,
   type TodoCompletionLog,
   type TodoLabel,
   type TodoProject,
   type TodoSection,
+  type TodoSlot,
   type TodoTask,
 } from "./todos-utils";
 
@@ -60,6 +63,7 @@ export interface WorkspaceTodosExport {
   sections: TodoSection[];
   labels: TodoLabel[];
   tasks: TodoTask[];
+  slots?: TodoSlot[];
   completionLog?: TodoCompletionLog[];
 }
 
@@ -378,8 +382,10 @@ export function prepareTodosImport(
   if (mode === "replace") {
     const repairedProjects = repairProjectHierarchy(incoming.projects);
     const validProjectIds = new Set(repairedProjects.map((p) => p.id));
-    const validSections = incoming.sections.filter((s) =>
-      validProjectIds.has(s.projectId)
+    const validSections = repairSectionHierarchy(
+      incoming.sections.filter(
+        (s) => s.projectId === null || validProjectIds.has(s.projectId)
+      )
     );
     const sectionById = new Map(validSections.map((s) => [s.id, s]));
     const tasks = repairTaskLinks(incoming.tasks, validProjectIds, sectionById);
@@ -393,11 +399,21 @@ export function prepareTodosImport(
     }
 
     const incomingLogs = incoming.completionLog ?? [];
+    const validTaskIds = new Set(tasks.map((t) => t.id));
+    const incomingSlots = (incoming.slots ?? []).map((slot) => {
+      if (!slot.taskIds) return slot;
+      const kept = slot.taskIds.filter((id) => validTaskIds.has(id));
+      const next: TodoSlot = { ...slot };
+      if (kept.length > 0) next.taskIds = kept;
+      else delete next.taskIds;
+      return next;
+    });
     return {
       projects: repairedProjects,
       sections: validSections,
       labels: [...labelMap.values()],
       tasks,
+      ...(incomingSlots.length > 0 ? { slots: incomingSlots } : {}),
       ...(incomingLogs.length > 0
         ? {
             completionLog: incomingLogs.filter(
@@ -429,18 +445,37 @@ export function prepareTodosImport(
   });
 
   const sectionIdMap = new Map<string, string>();
-  const remappedSections: TodoSection[] = [];
+  const keptSections: Array<{ section: TodoSection; nextProjectId: string | null }> = [];
   for (const section of incoming.sections) {
-    const nextProjectId = projectIdMap.get(section.projectId);
-    if (!nextProjectId) continue;
+    let nextProjectId: string | null = null;
+    if (section.projectId !== null) {
+      const mapped = projectIdMap.get(section.projectId);
+      if (!mapped) continue;
+      nextProjectId = mapped;
+    }
     const nextId = createId();
     sectionIdMap.set(section.id, nextId);
-    remappedSections.push({
-      ...section,
-      id: nextId,
-      projectId: nextProjectId,
-    });
+    keptSections.push({ section, nextProjectId });
   }
+  const remappedSections: TodoSection[] = keptSections.map(
+    ({ section, nextProjectId }) => {
+      const nextId = sectionIdMap.get(section.id)!;
+      const nextParentId = section.parentId
+        ? sectionIdMap.get(section.parentId)
+        : undefined;
+      const next: TodoSection = {
+        ...section,
+        id: nextId,
+        projectId: nextProjectId,
+      };
+      if (nextParentId && nextParentId !== nextId) {
+        next.parentId = nextParentId;
+      } else {
+        delete next.parentId;
+      }
+      return next;
+    }
+  );
 
   const taskIdMap = new Map<string, string>();
   for (const task of incoming.tasks) {
@@ -456,10 +491,9 @@ export function prepareTodosImport(
       if (!mapped) continue;
       nextProjectId = mapped;
     }
-    const nextSectionId =
-      nextProjectId && task.sectionId
-        ? sectionIdMap.get(task.sectionId)
-        : undefined;
+    const nextSectionId = task.sectionId
+      ? sectionIdMap.get(task.sectionId)
+      : undefined;
     const nextParentId = task.parentId ? taskIdMap.get(task.parentId) : undefined;
     const nextTask: TodoTask = {
       ...task,
@@ -485,7 +519,10 @@ export function prepareTodosImport(
     ...current.projects,
     ...remappedProjects,
   ]);
-  const mergedSections = [...current.sections, ...remappedSections];
+  const mergedSections = repairSectionHierarchy([
+    ...current.sections,
+    ...remappedSections,
+  ]);
   const validProjectIds = new Set(mergedProjects.map((p) => p.id));
   const sectionById = new Map(mergedSections.map((s) => [s.id, s]));
 
@@ -518,16 +555,35 @@ export function prepareTodosImport(
   }
 
   const mergedLogs = [...(current.completionLog ?? []), ...remappedLogs];
+  const mergedTasks = repairTaskLinks(
+    [...current.tasks, ...remappedTasks],
+    validProjectIds,
+    sectionById
+  );
+  const validMergedTaskIds = new Set(mergedTasks.map((t) => t.id));
+
+  const remappedSlots: TodoSlot[] = (incoming.slots ?? []).map((slot) => {
+    const next: TodoSlot = {
+      ...slot,
+      id: createId(),
+    };
+    if (slot.taskIds) {
+      const mapped = slot.taskIds
+        .map((oldId) => taskIdMap.get(oldId))
+        .filter((id): id is string => Boolean(id && validMergedTaskIds.has(id)));
+      if (mapped.length > 0) next.taskIds = mapped;
+      else delete next.taskIds;
+    }
+    return next;
+  });
+  const mergedSlots = [...(current.slots ?? []), ...remappedSlots];
 
   return {
     projects: mergedProjects,
     sections: mergedSections,
     labels: [...labelByName.values()],
-    tasks: repairTaskLinks(
-      [...current.tasks, ...remappedTasks],
-      validProjectIds,
-      sectionById
-    ),
+    tasks: mergedTasks,
+    ...(mergedSlots.length > 0 ? { slots: mergedSlots } : {}),
     ...(mergedLogs.length > 0 ? { completionLog: mergedLogs } : {}),
   };
 }
@@ -816,14 +872,15 @@ export function parseWorkspaceImport(
       if (
         !norm ||
         seenSectionIds.has(norm.id) ||
-        !validProjectIds.has(norm.projectId)
+        (norm.projectId !== null && !validProjectIds.has(norm.projectId))
       ) {
         continue;
       }
       seenSectionIds.add(norm.id);
       sectionsList.push(norm);
     }
-    const sectionById = new Map(sectionsList.map((s) => [s.id, s]));
+    const repairedSections = repairSectionHierarchy(sectionsList);
+    const sectionById = new Map(repairedSections.map((s) => [s.id, s]));
 
     const rawLabels = Array.isArray(todosObj.labels) ? todosObj.labels : [];
     const labelsMap = new Map<string, TodoLabel>();
@@ -881,11 +938,29 @@ export function parseWorkspaceImport(
       );
     }
 
+    const repairedTasks = repairTaskLinks(tasksList, validProjectIds, sectionById);
+    const validTaskIds = new Set(repairedTasks.map((t) => t.id));
+    const rawSlots = Array.isArray(todosObj.slots) ? todosObj.slots : [];
+    const slotsList: TodoSlot[] = [];
+    const seenSlotIds = new Set<string>();
+    for (const rawSlot of rawSlots) {
+      const norm = normalizeSlot(rawSlot);
+      if (!norm || seenSlotIds.has(norm.id)) continue;
+      seenSlotIds.add(norm.id);
+      if (norm.taskIds) {
+        const kept = norm.taskIds.filter((id) => validTaskIds.has(id));
+        if (kept.length > 0) norm.taskIds = kept;
+        else delete norm.taskIds;
+      }
+      slotsList.push(norm);
+    }
+
     todos = {
       projects: repairedProjects,
-      sections: sectionsList,
+      sections: repairedSections,
       labels: [...labelsMap.values()],
-      tasks: repairTaskLinks(tasksList, validProjectIds, sectionById),
+      tasks: repairedTasks,
+      ...(slotsList.length > 0 ? { slots: slotsList } : {}),
       completionLog: logsList,
     };
   }

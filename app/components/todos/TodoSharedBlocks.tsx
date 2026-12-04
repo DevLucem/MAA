@@ -6,11 +6,15 @@ import { useTodos } from "../../lib/todos-store";
 import {
   addDaysIso,
   getNextWeekMondayIso,
+  getVisibleSlotTasksForDate,
+  isSlotOverdue,
   PRIORITY_META,
+  sortTodoSlots,
   type TodoPriority,
   type TodoTask,
 } from "../../lib/todos-utils";
 import { useDismissible } from "../../lib/use-dismissible";
+import { TodoSlotCard } from "./TodoSlotCard";
 import { TodoTaskComposer } from "./TodoTaskComposer";
 import { TodoTaskRow } from "./TodoTaskRow";
 
@@ -91,16 +95,18 @@ export function TodoOverdueSection({
   overdueTasks,
   subtasksByParent,
   todayIso,
+  showSlots = false,
   showProject = true,
   showSection = false,
 }: {
   overdueTasks: TodoTask[];
   subtasksByParent: Map<string, TodoTask[]>;
   todayIso: string;
+  showSlots?: boolean;
   showProject?: boolean;
   showSection?: boolean;
 }) {
-  const { rescheduleTasks } = useTodos();
+  const { tasks, slots, rescheduleTasks } = useTodos();
   const [collapsed, setCollapsed] = useState(false);
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
   const rescheduleRef = useRef<HTMLDivElement>(null);
@@ -109,12 +115,45 @@ export function TodoOverdueSection({
     setRescheduleOpen(false)
   );
 
+  const taskById = useMemo(
+    () => new Map(tasks.map((t) => [t.id, t])),
+    [tasks]
+  );
+
+  const overdueSlots = useMemo(
+    () =>
+      showSlots && todayIso
+        ? sortTodoSlots(
+            slots.filter((s) => isSlotOverdue(s, taskById, todayIso))
+          )
+        : [],
+    [showSlots, slots, taskById, todayIso]
+  );
+
+  const slottedOverdueTaskIds = useMemo(() => {
+    const set = new Set<string>();
+    if (!todayIso) return set;
+    for (const slot of overdueSlots) {
+      for (const t of getVisibleSlotTasksForDate(slot, todayIso, taskById, false)) {
+        set.add(t.id);
+      }
+    }
+    return set;
+  }, [overdueSlots, taskById, todayIso]);
+
+  const unslottedOverdueTasks = useMemo(
+    () => overdueTasks.filter((t) => !slottedOverdueTaskIds.has(t.id)),
+    [overdueTasks, slottedOverdueTaskIds]
+  );
+
   const overdueIds = useMemo(
     () => overdueTasks.map((t) => t.id),
     [overdueTasks]
   );
 
-  if (overdueTasks.length === 0 || !todayIso) return null;
+  if ((overdueTasks.length === 0 && overdueSlots.length === 0) || !todayIso) {
+    return null;
+  }
 
   return (
     <section aria-label="Overdue tasks" className="space-y-1">
@@ -192,17 +231,34 @@ export function TodoOverdueSection({
       </div>
 
       {!collapsed && (
-        <div>
-          {overdueTasks.map((task) => (
-            <TodoTaskRow
-              key={task.id}
-              task={task}
-              showProject={showProject}
-              showSection={showSection}
-              todayIso={todayIso}
-              subtasks={subtasksByParent.get(task.id) ?? []}
-            />
-          ))}
+        <div className="space-y-2.5 pt-1">
+          {overdueSlots.length > 0 && (
+            <div className="space-y-2.5">
+              {overdueSlots.map((slot) => (
+                <TodoSlotCard
+                  key={slot.id}
+                  slot={slot}
+                  dateIso={todayIso}
+                  subtasksByParent={subtasksByParent}
+                />
+              ))}
+            </div>
+          )}
+
+          {unslottedOverdueTasks.length > 0 && (
+            <div>
+              {unslottedOverdueTasks.map((task) => (
+                <TodoTaskRow
+                  key={task.id}
+                  task={task}
+                  showProject={showProject}
+                  showSection={showSection}
+                  todayIso={todayIso}
+                  subtasks={subtasksByParent.get(task.id) ?? []}
+                />
+              ))}
+            </div>
+          )}
         </div>
       )}
     </section>

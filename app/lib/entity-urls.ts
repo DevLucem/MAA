@@ -232,6 +232,10 @@ export function buildTodoTaskHref(
   if (task.projectId && project) {
     return buildTodoProjectSlugHref(project, { section, task });
   }
-  const taskSlugId = formatSlugId(task.title, task.id, "untitled-task");
-  return `/todos/inbox?task=${encodeURIComponent(taskSlugId)}`;
+  const params = new URLSearchParams();
+  if (section) {
+    params.set("section", formatSlugId(section.name, section.id, "section"));
+  }
+  params.set("task", formatSlugId(task.title, task.id, "untitled-task"));
+  return `/todos/inbox?${params.toString()}`;
 }

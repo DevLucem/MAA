@@ -17,6 +17,7 @@ import {
   areRecurrencesEqual,
   type DismissedTokenSpan,
   flattenProjectTree,
+  flattenSectionTree,
   formatRecurrenceLabel,
   formatTodoDueLabel,
   getDefaultDueDateForRecurrence,
@@ -177,12 +178,13 @@ export function TodoTaskComposer({
     [projects]
   );
 
-  const sectionsForSelectedProject = useMemo(() => {
-    if (!effectiveProjectId) return [];
-    return sections
-      .filter((s) => s.projectId === effectiveProjectId)
-      .sort((a, b) => a.order - b.order);
-  }, [effectiveProjectId, sections]);
+  const sectionsForSelectedProject = useMemo(
+    () =>
+      flattenSectionTree(
+        sections.filter((s) => s.projectId === effectiveProjectId)
+      ),
+    [effectiveProjectId, sections]
+  );
 
   const selectedProjectObj = useMemo(
     () =>
@@ -227,7 +229,7 @@ export function TodoTaskComposer({
         title: finalTitle,
         description: description.trim() || undefined,
         projectId: effectiveProjectId,
-        sectionId: effectiveProjectId ? effectiveSectionId : null,
+        sectionId: effectiveSectionId,
         priority: effectivePriority,
         dueDate: effectiveDueDate || undefined,
         dueTime: effectiveDueDate && effectiveDueTime ? effectiveDueTime : undefined,
@@ -242,8 +244,7 @@ export function TodoTaskComposer({
       title: finalTitle,
       description: description.trim() || undefined,
       projectId: defaultParentId ? undefined : effectiveProjectId,
-      sectionId:
-        !defaultParentId && effectiveProjectId ? effectiveSectionId : null,
+      sectionId: !defaultParentId ? effectiveSectionId : null,
       parentId: defaultParentId,
       priority: effectivePriority,
       dueDate: effectiveDueDate || undefined,
@@ -854,8 +855,9 @@ export function TodoTaskComposer({
                   className="h-7 max-w-36 rounded-md border border-border bg-surface px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-primary"
                 >
                   <option value="">No section</option>
-                  {sectionsForSelectedProject.map((sec) => (
+                  {sectionsForSelectedProject.map(({ section: sec, depth }) => (
                     <option key={sec.id} value={sec.id}>
+                      {"\u00A0".repeat(depth * 2)}
                       {sec.name}
                     </option>
                   ))}

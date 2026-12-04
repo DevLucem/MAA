@@ -36,11 +36,14 @@ import {
   normalizeLabelName,
   normalizeProject,
   normalizeSection,
+  normalizeSlot,
   normalizeTask,
   repairProjectHierarchy,
+  repairSectionHierarchy,
   type TodoLabel,
   type TodoProject,
   type TodoSection,
+  type TodoSlot,
   type TodoTask,
 } from "./todos-utils";
 
@@ -243,13 +246,18 @@ export function normalizeServerWorkspaceState(
     ? todosObj.sections
     : []) {
     const sec = normalizeSection(rawSec);
-    if (!sec || seenSectionIds.has(sec.id) || !validProjectIds.has(sec.projectId)) {
+    if (
+      !sec ||
+      seenSectionIds.has(sec.id) ||
+      (sec.projectId !== null && !validProjectIds.has(sec.projectId))
+    ) {
       continue;
     }
     seenSectionIds.add(sec.id);
     sectionsList.push(sec);
   }
-  const sectionById = new Map(sectionsList.map((s) => [s.id, s]));
+  const repairedSections = repairSectionHierarchy(sectionsList);
+  const sectionById = new Map(repairedSections.map((s) => [s.id, s]));
 
   const labelByName = new Map<string, TodoLabel>();
   for (const rawLbl of Array.isArray(todosObj.labels) ? todosObj.labels : []) {
@@ -275,11 +283,32 @@ export function normalizeServerWorkspaceState(
     tasksList.push(task);
   }
 
+  const repairedTasks = repairTodoTaskRefs(
+    tasksList,
+    validProjectIds,
+    sectionById
+  );
+  const validTaskIds = new Set(repairedTasks.map((t) => t.id));
+  const slotsList: TodoSlot[] = [];
+  const seenSlotIds = new Set<string>();
+  for (const rawSlot of Array.isArray(todosObj.slots) ? todosObj.slots : []) {
+    const slot = normalizeSlot(rawSlot);
+    if (!slot || seenSlotIds.has(slot.id)) continue;
+    seenSlotIds.add(slot.id);
+    if (slot.taskIds) {
+      const kept = slot.taskIds.filter((id) => validTaskIds.has(id));
+      if (kept.length > 0) slot.taskIds = kept;
+      else delete slot.taskIds;
+    }
+    slotsList.push(slot);
+  }
+
   const todos: WorkspaceTodosExport = {
     projects: repairedProjects,
-    sections: sectionsList,
+    sections: repairedSections,
     labels: [...labelByName.values()],
-    tasks: repairTodoTaskRefs(tasksList, validProjectIds, sectionById),
+    tasks: repairedTasks,
+    ...(slotsList.length > 0 ? { slots: slotsList } : {}),
   };
 
   // Agent
@@ -318,7 +347,8 @@ export function isWorkspaceStateEmpty(state: ServerWorkspaceState): boolean {
     state.todos.projects.length > 0 ||
     state.todos.sections.length > 0 ||
     state.todos.labels.length > 0 ||
-    state.todos.tasks.length > 0;
+    state.todos.tasks.length > 0 ||
+    (state.todos.slots?.length ?? 0) > 0;
   const hasAgentMessages = state.agent.sessions.some(
     (s) => s.messages.length > 0
   );

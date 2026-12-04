@@ -16,7 +16,9 @@ import {
 } from "./finance-utils";
 import { parseMarkdownLinks, stripMarkdownLinks } from "./inline-links";
 import {
+  buildTodoInboxHref,
   buildTodoProjectHref,
+  getSectionPathLabel,
   projectDisplayName,
   type TodoProject,
   type TodoSection,
@@ -521,18 +523,35 @@ export function searchWorkspaceItems(
   }
 
   if (q) {
+    const sectionsByContainer = new Map<string, TodoSection[]>();
     for (const sec of corpus.sections) {
-      const project = projectsById.get(sec.projectId);
-      if (!project || project.trashedAt) continue;
-      if (sec.name.toLowerCase().includes(q)) {
+      const key = sec.projectId ?? "__inbox__";
+      const list = sectionsByContainer.get(key) ?? [];
+      list.push(sec);
+      sectionsByContainer.set(key, list);
+    }
+
+    for (const sec of corpus.sections) {
+      const project =
+        sec.projectId !== null ? projectsById.get(sec.projectId) : undefined;
+      if (sec.projectId !== null && (!project || project.trashedAt)) continue;
+      const containerSecs =
+        sectionsByContainer.get(sec.projectId ?? "__inbox__") ?? [];
+      const pathLabel = getSectionPathLabel(containerSecs, sec.id);
+      if (
+        sec.name.toLowerCase().includes(q) ||
+        pathLabel.toLowerCase().includes(q)
+      ) {
         results.push({
           id: `sec:${sec.id}`,
           kind: "section",
           badge: "Section",
-          label: sec.name,
-          subtitle: projectDisplayName(project),
-          href: buildTodoProjectHref(project, sec),
-          icon: project.icon,
+          label: pathLabel || sec.name,
+          subtitle: project ? projectDisplayName(project) : "Inbox",
+          href: project
+            ? buildTodoProjectHref(project, sec)
+            : buildTodoInboxHref(sec),
+          icon: project?.icon,
           score: 8,
         });
       }
@@ -545,12 +564,11 @@ export function searchWorkspaceItems(
         const project = task.projectId
           ? projectsById.get(task.projectId)
           : undefined;
-        const section =
-          task.sectionId && task.projectId
-            ? corpus.sections.find(
-                (s) => s.id === task.sectionId && s.projectId === task.projectId
-              )
-            : undefined;
+        const section = task.sectionId
+          ? corpus.sections.find(
+              (s) => s.id === task.sectionId && s.projectId === task.projectId
+            )
+          : undefined;
         results.push({
           id: `task:${task.id}`,
           kind: "task",

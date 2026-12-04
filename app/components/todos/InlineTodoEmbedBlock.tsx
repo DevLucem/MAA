@@ -24,8 +24,11 @@ import {
   addDaysIso,
   addMonthsIso,
   buildTodoProjectHref,
+  collectSectionSubtree,
   flattenProjectTree,
+  flattenSectionTree,
   formatDayHeader,
+  getSectionPathLabel,
   isOverdue,
   parseTodoEmbedLink,
   projectDisplayName,
@@ -115,16 +118,14 @@ function TodoEmbedPicker({
 
   const projectSections = useMemo(
     () =>
-      sections
-        .filter((s) => s.projectId === effectiveProjectId)
-        .sort(
-          (a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt)
-        ),
+      flattenSectionTree(
+        sections.filter((s) => s.projectId === effectiveProjectId)
+      ),
     [effectiveProjectId, sections]
   );
 
   const effectiveSectionId = projectSections.some(
-    (s) => s.id === selectedSectionId
+    ({ section: s }) => s.id === selectedSectionId
   )
     ? selectedSectionId
     : "";
@@ -146,17 +147,18 @@ function TodoEmbedPicker({
         setError("That Todo project was not found in your active projects.");
         return;
       }
+      const targetProjectSections = sections.filter(
+        (s) => s.projectId === targetProject.id
+      );
       const targetSection = parsed.sectionId
-        ? sections.find(
-            (s) => s.id === parsed.sectionId && s.projectId === targetProject.id
-          )
+        ? targetProjectSections.find((s) => s.id === parsed.sectionId)
         : undefined;
       if (parsed.sectionId && !targetSection) {
         setError("That section was not found inside the linked project.");
         return;
       }
       const label = targetSection
-        ? `${projectDisplayName(targetProject)} / ${targetSection.name}`
+        ? `${projectDisplayName(targetProject)} / ${getSectionPathLabel(targetProjectSections, targetSection.id)}`
         : projectDisplayName(targetProject);
       onUpdateConfig(
         {
@@ -176,10 +178,12 @@ function TodoEmbedPicker({
       return;
     }
     const chosenSection = effectiveSectionId
-      ? projectSections.find((s) => s.id === effectiveSectionId)
+      ? projectSections.find(({ section: s }) => s.id === effectiveSectionId)
+          ?.section
       : undefined;
+    const rawProjectSections = projectSections.map(({ section: s }) => s);
     const label = chosenSection
-      ? `${projectDisplayName(chosenProject)} / ${chosenSection.name}`
+      ? `${projectDisplayName(chosenProject)} / ${getSectionPathLabel(rawProjectSections, chosenSection.id)}`
       : projectDisplayName(chosenProject);
     onUpdateConfig(
       {
@@ -275,9 +279,9 @@ function TodoEmbedPicker({
               className="h-8 w-full rounded-md border border-border bg-canvas px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-primary"
             >
               <option value="">Entire project (due dates only)</option>
-              {projectSections.map((sec) => (
+              {projectSections.map(({ section: sec, depth }) => (
                 <option key={sec.id} value={sec.id}>
-                  Section: {sec.name}
+                  {"\u00A0".repeat(depth * 2)}Section: {sec.name}
                 </option>
               ))}
             </select>
@@ -379,12 +383,22 @@ function InlineTodoEmbedContent({
 
   const project: TodoProject | undefined = getProject(config.projectId);
   const trashedProject = !project ? getAnyProject(config.projectId) : undefined;
+  const projectSections = useMemo(
+    () =>
+      project ? sections.filter((s) => s.projectId === project.id) : [],
+    [project, sections]
+  );
   const section: TodoSection | undefined =
     project && config.sectionId
-      ? sections.find(
-          (s) => s.id === config.sectionId && s.projectId === project.id
-        )
+      ? projectSections.find((s) => s.id === config.sectionId)
       : undefined;
+  const embeddedSectionIds = useMemo(
+    () =>
+      project && section
+        ? collectSectionSubtree(projectSections, section.id)
+        : null,
+    [project, projectSections, section]
+  );
 
   const isSection = Boolean(section);
   const activeRange: TodoEmbedRange = config.range ?? "all";
@@ -471,8 +485,8 @@ function InlineTodoEmbedContent({
 
     for (const task of tasks) {
       if (task.parentId || task.projectId !== project.id) continue;
-      if (section) {
-        if (task.sectionId !== section.id) continue;
+      if (embeddedSectionIds) {
+        if (!task.sectionId || !embeddedSectionIds.has(task.sectionId)) continue;
       } else if (!task.dueDate) {
         continue;
       }
@@ -530,7 +544,7 @@ function InlineTodoEmbedContent({
       unscheduledOpen: sortTodoTasks(unschedOpen, sortBy),
       unscheduledCompleted: [...unschedDone].sort(sortDoneDesc),
     };
-  }, [project, section, sortBy, tasks, todayIso]);
+  }, [embeddedSectionIds, project, section, sortBy, tasks, todayIso]);
 
   // Day computations
   const dayOpenTasks = useMemo(

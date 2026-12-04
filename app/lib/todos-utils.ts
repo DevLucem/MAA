@@ -46,7 +46,10 @@ export interface TodoProject {
 
 export interface TodoSection {
   id: string;
-  projectId: string;
+  /** Owning Todo project ID, or `null` for Inbox sections. */
+  projectId: string | null;
+  /** Optional parent section ID within the same project (or Inbox). */
+  parentId?: string;
   name: string;
   order: number;
   collapsed?: boolean;
@@ -58,6 +61,24 @@ export interface TodoLabel {
   name: string;
   color: NotionColor;
   favorite?: boolean;
+}
+
+export interface TodoSlot {
+  id: string;
+  name: string;
+  /** Anchor occurrence date in YYYY-MM-DD format. */
+  date: string;
+  /** Optional start time in 24-hour HH:MM format. */
+  startTime?: string;
+  /** Optional end time in 24-hour HH:MM format. */
+  endTime?: string;
+  /** Optional recurrence rule (daily, weekdays, weekly, monthly, yearly). */
+  recurrence?: TodoRecurrence;
+  /** Ordered task IDs assigned to this slot. */
+  taskIds?: string[];
+  order: number;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface TodoComment {
@@ -259,6 +280,29 @@ export function buildTodoProjectUrl(
   origin?: string
 ): string {
   const href = buildTodoProjectHref(projectOrId, sectionOrId);
+  const cleanOrigin = origin?.trim().replace(/\/+$/, "");
+  return cleanOrigin ? `${cleanOrigin}${href}` : href;
+}
+
+/** Builds an internal href for Todo Inbox or a specific Inbox section deep link. */
+export function buildTodoInboxHref(
+  sectionOrId?: string | { id: string; name?: string | null } | null
+): string {
+  const base = "/todos/inbox";
+  if (!sectionOrId) return base;
+  const cleanSection =
+    typeof sectionOrId === "string"
+      ? sectionOrId.trim()
+      : formatSlugId(sectionOrId.name, sectionOrId.id, "section");
+  return cleanSection ? `${base}?section=${encodeURIComponent(cleanSection)}` : base;
+}
+
+/** Builds a shareable URL for Todo Inbox or an Inbox section using `origin` when available. */
+export function buildTodoInboxUrl(
+  sectionOrId?: string | { id: string; name?: string | null } | null,
+  origin?: string
+): string {
+  const href = buildTodoInboxHref(sectionOrId);
   const cleanOrigin = origin?.trim().replace(/\/+$/, "");
   return cleanOrigin ? `${cleanOrigin}${href}` : href;
 }
@@ -765,6 +809,7 @@ export interface ParsedQuickTodo {
   dueDate?: string;
   dueDateInferred?: boolean;
   dueTime?: string;
+  endTime?: string;
   recurrence?: TodoRecurrence;
   labels: string[];
   projectId?: string | null;
@@ -951,17 +996,17 @@ export function parseTodoQuickInput(
     }
   );
 
-  // 3b. /section (only matches sections belonging to target project, never at start of sentence)
+  // 3b. /section (matches sections belonging to target project or Inbox when null, never at start of sentence)
   const targetSectionProjectId =
     projectId !== undefined ? projectId : (options?.currentProjectId ?? null);
-  if (targetSectionProjectId && options?.sections?.length) {
+  if (options?.sections?.length) {
     const projectSections = options.sections.filter(
       (s) => s.projectId === targetSectionProjectId
     );
     if (projectSections.length > 0) {
       consume(
         "section",
-        /(?:^|\s)\/(?:"([^"]+)"|([^\s/,;!?]+))(?=$|[\s,;!?])/g,
+        /(?:^|\s)\/(?:"([^"]+)"|([^\s,;!?]+))(?=$|[\s,;!?])/g,
         (m) => {
           const leadingWs = m[0].length - m[0].trimStart().length;
           const slashIdx = m.index + leadingWs;
@@ -978,14 +1023,22 @@ export function parseTodoQuickInput(
           if (!token) return false;
           const lowered = token.toLowerCase();
           const slugged = lowered.replace(/[-_]+/g, " ");
-          const match = projectSections.find((s) => {
-            const sName = s.name.toLowerCase();
+          const matchByName = (candidate: string) => {
+            const cLower = candidate.toLowerCase();
             return (
-              sName === lowered ||
-              sName === slugged ||
-              sName.replace(/\s+/g, "") === lowered.replace(/\s+/g, "")
+              cLower === lowered ||
+              cLower === slugged ||
+              cLower.replace(/\s+/g, "") === lowered.replace(/\s+/g, "")
             );
-          });
+          };
+          const match =
+            projectSections.find((s) => matchByName(s.name)) ??
+            projectSections.find((s) =>
+              matchByName(getSectionPathLabel(projectSections, s.id).replace(/\s*\/\s*/g, "/"))
+            ) ??
+            projectSections.find((s) =>
+              matchByName(getSectionPathLabel(projectSections, s.id).replace(/\s*\/\s*/g, " "))
+            );
           if (match) {
             sectionId = match.id;
             matchedSectionName = match.name;
@@ -1265,21 +1318,73 @@ export function parseTodoQuickInput(
     }
   }
 
-  // 7. Wall-clock times: "at 3pm", "at 9:30am", "3:30pm", "at 14:30"
-  consume(
-    "dueTime",
-    /(?:^|\s)(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?=$|[\s,.;!?])/i,
-    (m) => {
-      let hour = Number(m[1]);
-      const minute = m[2] ? Number(m[2]) : 0;
-      const ampm = m[3].toLowerCase();
-      if (hour < 1 || hour > 12 || minute < 0 || minute > 59) return false;
+  // 7. Wall-clock time ranges ("7am-9am", "7-9am", "07:00 - 09:00", "from 8am to 10pm") and single times ("at 3pm", "at 14:30")
+  let endTime: string | undefined;
+
+  const to24h = (
+    hourRaw: string,
+    minRaw: string | undefined,
+    ampmRaw: string | undefined
+  ): string | null => {
+    let hour = Number(hourRaw);
+    const minute = minRaw ? Number(minRaw) : 0;
+    if (!Number.isInteger(hour) || !Number.isInteger(minute)) return null;
+    if (minute < 0 || minute > 59) return null;
+    if (ampmRaw) {
+      const ampm = ampmRaw.toLowerCase();
+      if (hour < 1 || hour > 12) return null;
       if (ampm === "pm" && hour < 12) hour += 12;
       if (ampm === "am" && hour === 12) hour = 0;
-      dueTime = `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+      return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+    }
+    return normalizeDueTime(`${hour}:${String(minute).padStart(2, "0")}`) ?? null;
+  };
+
+  // 7a. Time range with AM/PM on one or both ends (e.g. "7am-9am", "7-9am", "from 7:30am to 9:15am", "8am to 10pm")
+  consume(
+    "dueTime",
+    /(?:^|\s)(?:from\s+|at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|–|—|to)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?=$|[\s,.;!?])/i,
+    (m) => {
+      const endAmpm = m[6];
+      const startAmpm = m[3] ?? endAmpm;
+      const start = to24h(m[1], m[2], startAmpm);
+      const end = to24h(m[4], m[5], endAmpm);
+      if (!start || !end) return false;
+      dueTime = start;
+      endTime = end;
       return true;
     }
   );
+
+  // 7b. 24-hour time range with explicit minutes on both ends (e.g. "07:00-09:00", "07:00 – 09:00", "from 14:00 to 16:30")
+  if (!dueTime) {
+    consume(
+      "dueTime",
+      /(?:^|\s)(?:from\s+|at\s+)?(\d{1,2}):(\d{2})\s*(?:-|–|—|to)\s*(\d{1,2}):(\d{2})(?=$|[\s,.;!?])/i,
+      (m) => {
+        const start = to24h(m[1], m[2], undefined);
+        const end = to24h(m[3], m[4], undefined);
+        if (!start || !end) return false;
+        dueTime = start;
+        endTime = end;
+        return true;
+      }
+    );
+  }
+
+  // 7c. Single wall-clock times: "at 3pm", "at 9:30am", "3:30pm", "at 14:30"
+  if (!dueTime) {
+    consume(
+      "dueTime",
+      /(?:^|\s)(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?=$|[\s,.;!?])/i,
+      (m) => {
+        const parsed = to24h(m[1], m[2], m[3]);
+        if (!parsed) return false;
+        dueTime = parsed;
+        return true;
+      }
+    );
+  }
   if (!dueTime) {
     consume(
       "dueTime",
@@ -1324,6 +1429,7 @@ export function parseTodoQuickInput(
     ...(dueDate ? { dueDate } : {}),
     ...(dueDateInferred ? { dueDateInferred: true } : {}),
     ...(dueTime ? { dueTime } : {}),
+    ...(endTime ? { endTime } : {}),
     ...(recurrence ? { recurrence } : {}),
     labels,
     ...(projectId !== undefined ? { projectId } : {}),
@@ -1452,6 +1558,146 @@ export function repairProjectHierarchy(projects: TodoProject[]): TodoProject[] {
   return cloned;
 }
 
+/** Builds root sections and a parentId -> children map in sort order (same container only). */
+export function buildSectionTree(sections: TodoSection[]): {
+  roots: TodoSection[];
+  childrenByParent: Map<string, TodoSection[]>;
+} {
+  const sorted = [...sections].sort(
+    (a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt)
+  );
+  const byId = new Map(sorted.map((s) => [s.id, s]));
+  const roots: TodoSection[] = [];
+  const childrenByParent = new Map<string, TodoSection[]>();
+
+  for (const section of sorted) {
+    const parent =
+      section.parentId && section.parentId !== section.id
+        ? byId.get(section.parentId)
+        : undefined;
+    if (parent && parent.projectId === section.projectId) {
+      const list = childrenByParent.get(parent.id) ?? [];
+      list.push(section);
+      childrenByParent.set(parent.id, list);
+    } else {
+      roots.push(section);
+    }
+  }
+
+  return { roots, childrenByParent };
+}
+
+/** Flattens sections in depth-first tree order for dropdowns and board columns. */
+export function flattenSectionTree(
+  sections: TodoSection[]
+): Array<{ section: TodoSection; depth: number }> {
+  const { roots, childrenByParent } = buildSectionTree(sections);
+  const out: Array<{ section: TodoSection; depth: number }> = [];
+  const visited = new Set<string>();
+
+  const walk = (node: TodoSection, depth: number) => {
+    if (visited.has(node.id)) return;
+    visited.add(node.id);
+    out.push({ section: node, depth });
+    for (const child of childrenByParent.get(node.id) ?? []) {
+      walk(child, depth + 1);
+    }
+  };
+
+  for (const root of roots) walk(root, 0);
+  return out;
+}
+
+/** Returns ancestors from root section down to `sectionId` (inclusive, same container only). */
+export function getSectionAncestors(
+  sections: TodoSection[],
+  sectionId: string
+): TodoSection[] {
+  const byId = new Map(sections.map((s) => [s.id, s]));
+  const chain: TodoSection[] = [];
+  const seen = new Set<string>();
+  let curr = byId.get(sectionId);
+  const containerId = curr?.projectId;
+  while (curr && !seen.has(curr.id)) {
+    chain.unshift(curr);
+    seen.add(curr.id);
+    const parent = curr.parentId ? byId.get(curr.parentId) : undefined;
+    curr = parent && parent.projectId === containerId ? parent : undefined;
+  }
+  return chain;
+}
+
+/** Returns a human-readable section path such as `Parent / Child`. */
+export function getSectionPathLabel(
+  sections: TodoSection[],
+  sectionId: string
+): string {
+  const chain = getSectionAncestors(sections, sectionId);
+  return chain.map((s) => s.name.trim() || "Untitled section").join(" / ");
+}
+
+/** Collects a section id and all its descendant section ids in the same container. */
+export function collectSectionSubtree(
+  sections: TodoSection[],
+  rootId: string
+): Set<string> {
+  const byId = new Map(sections.map((s) => [s.id, s]));
+  const root = byId.get(rootId);
+  const containerId = root?.projectId;
+  const result = new Set<string>();
+  const childrenMap = new Map<string, string[]>();
+  for (const s of sections) {
+    if (!s.parentId) continue;
+    const parent = byId.get(s.parentId);
+    if (!parent || parent.projectId !== s.projectId) continue;
+    if (root && s.projectId !== containerId) continue;
+    const list = childrenMap.get(s.parentId) ?? [];
+    list.push(s.id);
+    childrenMap.set(s.parentId, list);
+  }
+  const stack = [rootId];
+  while (stack.length > 0) {
+    const id = stack.pop()!;
+    if (result.has(id)) continue;
+    result.add(id);
+    for (const child of childrenMap.get(id) ?? []) {
+      stack.push(child);
+    }
+  }
+  return result;
+}
+
+/** Breaks missing, cross-project, or cyclic parentId links in a section list. */
+export function repairSectionHierarchy(sections: TodoSection[]): TodoSection[] {
+  const cloned = sections.map((s) => ({ ...s }));
+  const byId = new Map(cloned.map((s) => [s.id, s]));
+
+  for (const s of cloned) {
+    if (!s.parentId) continue;
+    const directParent = byId.get(s.parentId);
+    if (
+      !directParent ||
+      s.parentId === s.id ||
+      directParent.projectId !== s.projectId
+    ) {
+      delete s.parentId;
+      continue;
+    }
+    const seen = new Set<string>([s.id]);
+    let curr: TodoSection | undefined = directParent;
+    while (curr) {
+      if (seen.has(curr.id) || curr.projectId !== s.projectId) {
+        delete s.parentId;
+        break;
+      }
+      seen.add(curr.id);
+      curr = curr.parentId ? byId.get(curr.parentId) : undefined;
+    }
+  }
+
+  return cloned;
+}
+
 export function normalizeProject(raw: unknown): TodoProject | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
@@ -1500,11 +1746,16 @@ export function normalizeSection(raw: unknown): TodoSection | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
   const id = typeof obj.id === "string" && obj.id.trim() ? obj.id.trim() : "";
-  const projectId =
-    typeof obj.projectId === "string" && obj.projectId.trim()
-      ? obj.projectId.trim()
-      : "";
-  if (!id || !projectId) return null;
+  if (!id) return null;
+
+  let projectId: string | null;
+  if (obj.projectId === null) {
+    projectId = null;
+  } else if (typeof obj.projectId === "string" && obj.projectId.trim()) {
+    projectId = obj.projectId.trim();
+  } else {
+    return null;
+  }
 
   const section: TodoSection = {
     id,
@@ -1520,6 +1771,13 @@ export function normalizeSection(raw: unknown): TodoSection | null {
         : new Date(0).toISOString(),
   };
 
+  if (
+    typeof obj.parentId === "string" &&
+    obj.parentId.trim() &&
+    obj.parentId.trim() !== id
+  ) {
+    section.parentId = obj.parentId.trim();
+  }
   if (obj.collapsed === true) section.collapsed = true;
   return section;
 }
@@ -1656,7 +1914,7 @@ export function normalizeTask(raw: unknown): TodoTask | null {
   if (typeof obj.description === "string" && obj.description.trim()) {
     task.description = obj.description;
   }
-  if (typeof obj.sectionId === "string" && obj.sectionId.trim() && projectId) {
+  if (typeof obj.sectionId === "string" && obj.sectionId.trim()) {
     task.sectionId = obj.sectionId.trim();
   }
   if (typeof obj.parentId === "string" && obj.parentId.trim() && obj.parentId !== id) {
@@ -1707,6 +1965,366 @@ export function normalizeCompletionLog(raw: unknown): TodoCompletionLog | null {
   if (prevDue) entry.previousDueDate = prevDue;
 
   return entry;
+}
+
+export function normalizeSlot(raw: unknown): TodoSlot | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === "string" && obj.id.trim() ? obj.id.trim() : "";
+  const date = normalizePlainDateIso(obj.date);
+  if (!id || !date) return null;
+
+  const createdAt =
+    typeof obj.createdAt === "string" && obj.createdAt
+      ? obj.createdAt
+      : new Date(0).toISOString();
+
+  const slot: TodoSlot = {
+    id,
+    name: typeof obj.name === "string" ? obj.name : "",
+    date,
+    order:
+      typeof obj.order === "number" && Number.isFinite(obj.order)
+        ? obj.order
+        : 0,
+    createdAt,
+    updatedAt:
+      typeof obj.updatedAt === "string" && obj.updatedAt
+        ? obj.updatedAt
+        : createdAt,
+  };
+
+  const startTime = normalizeDueTime(obj.startTime);
+  const endTime = normalizeDueTime(obj.endTime);
+  if (startTime) slot.startTime = startTime;
+  if (endTime) slot.endTime = endTime;
+
+  const recurrence = normalizeRecurrence(obj.recurrence);
+  if (recurrence) slot.recurrence = recurrence;
+
+  const collectedIds = new Set<string>();
+  if (Array.isArray(obj.taskIds)) {
+    for (const rawId of obj.taskIds) {
+      if (typeof rawId === "string" && rawId.trim()) {
+        collectedIds.add(rawId.trim());
+      }
+    }
+  }
+  // Backward-compatible migration from earlier `tasksByDate` map
+  if (
+    obj.tasksByDate &&
+    typeof obj.tasksByDate === "object" &&
+    !Array.isArray(obj.tasksByDate)
+  ) {
+    for (const rawIds of Object.values(
+      obj.tasksByDate as Record<string, unknown>
+    )) {
+      if (!Array.isArray(rawIds)) continue;
+      for (const rawId of rawIds) {
+        if (typeof rawId === "string" && rawId.trim()) {
+          collectedIds.add(rawId.trim());
+        }
+      }
+    }
+  }
+  if (collectedIds.size > 0) {
+    slot.taskIds = Array.from(collectedIds);
+  }
+
+  return slot;
+}
+
+/** Returns true if a one-off or recurring TodoSlot occurs on the given YYYY-MM-DD date. */
+export function doesSlotOccurOnDate(slot: TodoSlot, iso: string): boolean {
+  if (!iso) return false;
+  if (!slot.recurrence) {
+    return slot.date === iso;
+  }
+  if (iso < slot.date) return false;
+
+  const startParts = parsePlainDate(slot.date);
+  const targetParts = parsePlainDate(iso);
+  if (!startParts || !targetParts) return false;
+
+  const interval = Math.max(1, Math.floor(slot.recurrence.interval) || 1);
+  const startEpoch = plainDateToEpochDay(startParts);
+  const targetEpoch = plainDateToEpochDay(targetParts);
+  const dayDiff = targetEpoch - startEpoch;
+  if (dayDiff < 0) return false;
+
+  switch (slot.recurrence.frequency) {
+    case "daily":
+      return dayDiff % interval === 0;
+    case "weekdays": {
+      const dow = dayOfWeek(targetParts);
+      return dow >= 1 && dow <= 5;
+    }
+    case "weekly": {
+      if (slot.recurrence.weekday !== undefined) {
+        const targetDow = dayOfWeek(targetParts);
+        if (targetDow !== slot.recurrence.weekday) return false;
+        const startDow = dayOfWeek(startParts);
+        const offsetToFirst = (slot.recurrence.weekday - startDow + 7) % 7;
+        const firstMatchingEpoch = startEpoch + offsetToFirst;
+        if (targetEpoch < firstMatchingEpoch) return false;
+        const weeksDiff = Math.floor((targetEpoch - firstMatchingEpoch) / 7);
+        return weeksDiff % interval === 0;
+      }
+      return dayDiff % (7 * interval) === 0;
+    }
+    case "monthly": {
+      const monthsDiff =
+        (targetParts.year - startParts.year) * 12 +
+        (targetParts.month - startParts.month);
+      if (monthsDiff < 0 || monthsDiff % interval !== 0) return false;
+      const expectedDay = Math.min(
+        startParts.day,
+        daysInMonth(targetParts.year, targetParts.month)
+      );
+      return targetParts.day === expectedDay;
+    }
+    case "yearly": {
+      const yearsDiff = targetParts.year - startParts.year;
+      if (yearsDiff < 0 || yearsDiff % interval !== 0) return false;
+      if (targetParts.month !== startParts.month) return false;
+      const expectedDay = Math.min(
+        startParts.day,
+        daysInMonth(targetParts.year, targetParts.month)
+      );
+      return targetParts.day === expectedDay;
+    }
+  }
+}
+
+/** Formats a slot's start/end time window (e.g. `07:00 – 09:00`). */
+export function formatSlotTimeRange(
+  startTime?: string,
+  endTime?: string
+): string {
+  if (startTime && endTime) return `${startTime} – ${endTime}`;
+  if (startTime) return startTime;
+  if (endTime) return endTime;
+  return "";
+}
+
+/** Returns ordered task IDs assigned to a slot. */
+export function getSlotTaskIds(slot: TodoSlot): string[] {
+  return slot.taskIds ?? [];
+}
+
+/** Returns true if a slot has at least one open top-level task that is overdue relative to `todayIso`. */
+export function isSlotOverdue(
+  slot: TodoSlot,
+  taskById: ReadonlyMap<string, TodoTask>,
+  todayIso?: string | null
+): boolean {
+  if (!todayIso) return false;
+  for (const id of slot.taskIds ?? []) {
+    const task = taskById.get(id);
+    if (!task || task.parentId || task.completed || !task.dueDate) continue;
+    if (isOverdue(task.dueDate, todayIso)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isSlotVisibleOnOccurrenceDate(
+  slot: TodoSlot,
+  iso: string,
+  taskById: ReadonlyMap<string, TodoTask>,
+  todayIso?: string | null,
+  nowTimeHm?: string | null
+): boolean {
+  // Slots never render on past dates (yesterday or earlier)
+  if (todayIso && iso < todayIso) return false;
+  // Slots with overdue tasks render in the Overdue section instead of on calendar days
+  if (todayIso && isSlotOverdue(slot, taskById, todayIso)) return false;
+  if (!doesSlotOccurOnDate(slot, iso)) return false;
+  if (!slot.recurrence) return true;
+
+  const taskIds = slot.taskIds ?? [];
+  let earliestDueDate: string | null = null;
+  for (const id of taskIds) {
+    const task = taskById.get(id);
+    if (!task || task.parentId || task.completed) continue;
+    if (!task.dueDate) continue;
+    if (earliestDueDate === null || task.dueDate < earliestDueDate) {
+      earliestDueDate = task.dueDate;
+    }
+  }
+
+  // Check if today's occurrence window has already passed relative to current local time
+  if (todayIso && iso === todayIso) {
+    const cutoffTime = slot.endTime ?? slot.startTime;
+    const isOvernight = Boolean(
+      slot.startTime && slot.endTime && slot.endTime < slot.startTime
+    );
+    const hasPassed =
+      Boolean(nowTimeHm) &&
+      Boolean(cutoffTime) &&
+      !isOvernight &&
+      nowTimeHm! >= cutoffTime!;
+
+    if (hasPassed) {
+      const nextOccurrence = computeNextRecurrenceDate(iso, slot.recurrence, iso);
+      if (earliestDueDate === null || earliestDueDate >= nextOccurrence) {
+        return false;
+      }
+      return true;
+    }
+  }
+
+  if (earliestDueDate === null) return true;
+  return earliestDueDate >= iso;
+}
+
+/**
+ * Computes the single next visible occurrence date (YYYY-MM-DD) for a slot,
+ * used when "View only next occurrence" is enabled. Never returns a past date.
+ */
+export function getSlotNextOccurrenceDate(
+  slot: TodoSlot,
+  taskById: ReadonlyMap<string, TodoTask>,
+  todayIso?: string | null,
+  nowTimeHm?: string | null
+): string | null {
+  if (todayIso && isSlotOverdue(slot, taskById, todayIso)) {
+    return null;
+  }
+
+  if (!slot.recurrence) {
+    if (todayIso && slot.date < todayIso) return null;
+    return slot.date;
+  }
+
+  if (!todayIso || slot.date > todayIso) {
+    return isSlotVisibleOnOccurrenceDate(
+      slot,
+      slot.date,
+      taskById,
+      todayIso,
+      nowTimeHm
+    )
+      ? slot.date
+      : null;
+  }
+
+  if (doesSlotOccurOnDate(slot, todayIso)) {
+    if (
+      isSlotVisibleOnOccurrenceDate(
+        slot,
+        todayIso,
+        taskById,
+        todayIso,
+        nowTimeHm
+      )
+    ) {
+      return todayIso;
+    }
+    const nextAfterToday = computeNextRecurrenceDate(
+      todayIso,
+      slot.recurrence,
+      todayIso
+    );
+    return isSlotVisibleOnOccurrenceDate(
+      slot,
+      nextAfterToday,
+      taskById,
+      todayIso,
+      nowTimeHm
+    )
+      ? nextAfterToday
+      : null;
+  }
+
+  const nextOccurrence = computeNextRecurrenceDate(
+    slot.date,
+    slot.recurrence,
+    todayIso
+  );
+  return isSlotVisibleOnOccurrenceDate(
+    slot,
+    nextOccurrence,
+    taskById,
+    todayIso,
+    nowTimeHm
+  )
+    ? nextOccurrence
+    : null;
+}
+
+/**
+ * Returns true if a slot should be shown on `iso`.
+ * For recurring slots:
+ * - If `onlyNextOccurrence` is true, returns true only for the single next visible occurrence date.
+ * - If `iso` has already passed (past day, or today and `nowTimeHm >= endTime || startTime`),
+ *   hides `iso` so the slot advances to its next occurrence whenever it has no open tasks,
+ *   no dated open tasks, or its earliest open task due date is >= the next occurrence.
+ * - For upcoming/current occurrences, shows on `iso` when it has no open tasks,
+ *   no dated open tasks, or its earliest open task due date is >= `iso`.
+ */
+export function shouldShowSlotOnDate(
+  slot: TodoSlot,
+  iso: string,
+  taskById: ReadonlyMap<string, TodoTask>,
+  todayIso?: string | null,
+  nowTimeHm?: string | null,
+  onlyNextOccurrence = false
+): boolean {
+  if (onlyNextOccurrence && slot.recurrence) {
+    return (
+      getSlotNextOccurrenceDate(slot, taskById, todayIso, nowTimeHm) === iso
+    );
+  }
+  return isSlotVisibleOnOccurrenceDate(
+    slot,
+    iso,
+    taskById,
+    todayIso,
+    nowTimeHm
+  );
+}
+
+/** Resolves the tasks inside a slot that should be displayed on a given occurrence date `iso`. */
+export function getVisibleSlotTasksForDate(
+  slot: TodoSlot,
+  iso: string,
+  taskById: ReadonlyMap<string, TodoTask>,
+  showCompleted: boolean
+): TodoTask[] {
+  const out: TodoTask[] = [];
+  for (const id of slot.taskIds ?? []) {
+    const task = taskById.get(id);
+    if (!task || task.parentId) continue;
+    if (task.completed) {
+      if (showCompleted) out.push(task);
+      continue;
+    }
+    if (
+      task.recurrence &&
+      task.lastCompletedDate === iso &&
+      task.dueDate &&
+      task.dueDate > iso
+    ) {
+      continue;
+    }
+    out.push(task);
+  }
+  return out;
+}
+
+/** Sorts slots chronologically by start time (untimed last), then order, then createdAt. */
+export function sortTodoSlots(slots: TodoSlot[]): TodoSlot[] {
+  return [...slots].sort((a, b) => {
+    const at = a.startTime ?? "99:99";
+    const bt = b.startTime ?? "99:99";
+    if (at !== bt) return at.localeCompare(bt);
+    const ae = a.endTime ?? "99:99";
+    const be = b.endTime ?? "99:99";
+    if (ae !== be) return ae.localeCompare(be);
+    return a.order - b.order || a.createdAt.localeCompare(b.createdAt);
+  });
 }
 
 const titleCollator = new Intl.Collator(undefined, {

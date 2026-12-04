@@ -349,8 +349,8 @@ select.h-10 {
 
   .todo-checkbox {
     --todo-icon-check: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3.25' stroke-linecap='round' stroke-linejoin='round'><polyline points='20 6 9 17 4 12'></polyline></svg>");
-    --checkbox-size: 1.15em;
-    --checkbox-icon-size: 0.68em;
+    --checkbox-size: 1.05em;
+    --checkbox-icon-size: 0.62em;
     --todo-priority-color: var(--muted);
     --todo-priority-bg: transparent;
 

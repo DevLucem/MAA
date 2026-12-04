@@ -15,6 +15,10 @@ interface TodoViewHeaderProps {
   onSortChange?: (sortBy: TodoSortBy) => void;
   showCompleted?: boolean;
   onShowCompletedChange?: (show: boolean) => void;
+  showSlots?: boolean;
+  onShowSlotsChange?: (show: boolean) => void;
+  showAllSlotOccurrences?: boolean;
+  onShowAllSlotOccurrencesChange?: (showAll: boolean) => void;
   rightExtras?: ReactNode;
 }
 
@@ -26,7 +30,7 @@ const SORT_OPTIONS: ReadonlyArray<{ id: TodoSortBy; label: string }> = [
   { id: "created", label: "Recently added" },
 ];
 
-/** Standalone View Options popover button (List/Board layout, Sort, Show completed). */
+/** Standalone View Options popover button (List/Board layout, Sort, Show completed, Slots). */
 export function TodoViewOptionsButton({
   layout,
   onLayoutChange,
@@ -34,6 +38,10 @@ export function TodoViewOptionsButton({
   onSortChange,
   showCompleted,
   onShowCompletedChange,
+  showSlots,
+  onShowSlotsChange,
+  showAllSlotOccurrences,
+  onShowAllSlotOccurrencesChange,
   compact = false,
 }: Pick<
   TodoViewHeaderProps,
@@ -43,6 +51,10 @@ export function TodoViewOptionsButton({
   | "onSortChange"
   | "showCompleted"
   | "onShowCompletedChange"
+  | "showSlots"
+  | "onShowSlotsChange"
+  | "showAllSlotOccurrences"
+  | "onShowAllSlotOccurrencesChange"
 > & { compact?: boolean }) {
   const [optionsOpen, setOptionsOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -50,7 +62,13 @@ export function TodoViewOptionsButton({
 
   useDismissible(optionsOpen, [popoverRef], () => setOptionsOpen(false));
 
-  if (!onLayoutChange && !onSortChange && !onShowCompletedChange) {
+  if (
+    !onLayoutChange &&
+    !onSortChange &&
+    !onShowCompletedChange &&
+    !onShowSlotsChange &&
+    !onShowAllSlotOccurrencesChange
+  ) {
     return null;
   }
 
@@ -147,6 +165,43 @@ export function TodoViewOptionsButton({
                 className="size-4 rounded border-border accent-primary"
               />
             </label>
+          )}
+
+          {(onShowSlotsChange || onShowAllSlotOccurrencesChange) && (
+            <div className="space-y-1.5 border-t border-border pt-2.5">
+              {onShowSlotsChange && (
+                <label className="flex cursor-pointer items-center justify-between gap-2 text-xs text-foreground">
+                  <span>View slots</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(showSlots)}
+                    onChange={(e) => onShowSlotsChange(e.currentTarget.checked)}
+                    className="size-4 rounded border-border accent-primary"
+                  />
+                </label>
+              )}
+
+              {onShowAllSlotOccurrencesChange && (
+                <label
+                  className={`ms-2.5 flex items-center justify-between gap-2 border-s border-border/70 ps-2.5 text-xs ${
+                    showSlots
+                      ? "cursor-pointer text-foreground"
+                      : "cursor-not-allowed text-muted opacity-55"
+                  }`}
+                >
+                  <span>View all</span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(showAllSlotOccurrences)}
+                    disabled={!showSlots}
+                    onChange={(e) =>
+                      onShowAllSlotOccurrencesChange(e.currentTarget.checked)
+                    }
+                    className="size-4 rounded border-border accent-primary disabled:cursor-not-allowed"
+                  />
+                </label>
+              )}
+            </div>
           )}
         </div>
       )}

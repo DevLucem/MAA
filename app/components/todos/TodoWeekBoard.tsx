@@ -16,15 +16,21 @@ import {
   formatRecurrenceLabel,
   formatTodoDueLabel,
   getNextWeekMondayIso,
+  getVisibleSlotTasksForDate,
+  isSlotOverdue,
   projectDisplayName,
+  shouldShowSlotOnDate,
+  sortTodoSlots,
   type TodoSection,
   type TodoTask,
 } from "../../lib/todos-utils";
+import { useNowTimeHm } from "../../lib/use-client-date";
 import { useDismissible } from "../../lib/use-dismissible";
 import { stripMarkdownLinks } from "../../lib/inline-links";
 import { markdownToPreviewText } from "../../lib/rich-markdown";
 import { RichLinkText } from "../RichLinkText";
 import { InlineAddTaskTrigger, TodoOverdueSection } from "./TodoSharedBlocks";
+import { TodoSlotCard } from "./TodoSlotCard";
 import { TodoTaskRow } from "./TodoTaskRow";
 
 const SHORT_MONTHS = [
@@ -142,7 +148,7 @@ function TodoWeekCard({
       className="rounded-xl border border-border bg-surface/65 p-3 transition-colors hover:border-muted/60"
     >
       <div className="flex items-start gap-2.5">
-        <label className="inline-flex size-11 -m-3 shrink-0 cursor-pointer items-center justify-center">
+        <label className="relative mt-[2px] inline-flex size-4 shrink-0 cursor-pointer items-center justify-center before:absolute before:-inset-2">
           <input
             type="checkbox"
             checked={task.completed}
@@ -374,6 +380,8 @@ interface TodoWeekBoardProps {
   completedByDate: Map<string, TodoTask[]>;
   subtasksByParent: Map<string, TodoTask[]>;
   showCompleted: boolean;
+  showSlots?: boolean;
+  slotsOnlyNextOccurrence?: boolean;
   showProject?: boolean;
   showSection?: boolean;
   defaultProjectId?: string | null;
@@ -392,6 +400,8 @@ export function TodoWeekBoard({
   completedByDate,
   subtasksByParent,
   showCompleted,
+  showSlots = false,
+  slotsOnlyNextOccurrence = false,
   showProject = true,
   showSection = false,
   defaultProjectId = null,
@@ -399,7 +409,20 @@ export function TodoWeekBoard({
   unscheduledTasks,
   onSelectDay,
 }: TodoWeekBoardProps) {
-  const { sections, rescheduleTasks, updateTask } = useTodos();
+  const {
+    sections,
+    tasks,
+    slots,
+    rescheduleTasks,
+    updateTask,
+    removeTaskFromDateSlots,
+  } = useTodos();
+  const nowTimeHm = useNowTimeHm();
+
+  const taskById = useMemo(
+    () => new Map(tasks.map((t) => [t.id, t])),
+    [tasks]
+  );
 
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [hoverDateIso, setHoverDateIso] = useState<
@@ -422,7 +445,34 @@ export function TodoWeekBoard({
     [overdueTasks]
   );
 
-  const showOverdueColumn = weekIncludesToday && overdueTasks.length > 0;
+  const overdueSlots = useMemo(
+    () =>
+      showSlots && todayIso
+        ? sortTodoSlots(
+            slots.filter((s) => isSlotOverdue(s, taskById, todayIso))
+          )
+        : [],
+    [showSlots, slots, taskById, todayIso]
+  );
+
+  const slottedOverdueTaskIds = useMemo(() => {
+    const set = new Set<string>();
+    if (!todayIso) return set;
+    for (const slot of overdueSlots) {
+      for (const t of getVisibleSlotTasksForDate(slot, todayIso, taskById, false)) {
+        set.add(t.id);
+      }
+    }
+    return set;
+  }, [overdueSlots, taskById, todayIso]);
+
+  const unslottedOverdueTasks = useMemo(
+    () => overdueTasks.filter((t) => !slottedOverdueTaskIds.has(t.id)),
+    [overdueTasks, slottedOverdueTaskIds]
+  );
+
+  const showOverdueColumn =
+    weekIncludesToday && (overdueTasks.length > 0 || overdueSlots.length > 0);
 
   return (
     <div className="summary-scroller flex items-start gap-4 overflow-x-auto pb-6">
@@ -499,25 +549,47 @@ export function TodoWeekBoard({
             </div>
           </div>
 
-          <div className="space-y-2.5">
-            {overdueTasks.map((task) => (
-              <TodoWeekCard
-                key={task.id}
-                task={task}
-                isOverdueColumn
-                showProject={showProject}
-                showSection={showSection}
-                todayIso={todayIso}
-                subtasks={subtasksByParent.get(task.id) ?? []}
-                sectionById={sectionById}
-                onDragStart={setDraggedTaskId}
-                onDragEnd={() => {
-                  setDraggedTaskId(null);
-                  setHoverDateIso(null);
-                }}
-              />
-            ))}
-          </div>
+          {overdueSlots.length > 0 && (
+            <div className="space-y-2.5">
+              {overdueSlots.map((slot) => (
+                <TodoSlotCard
+                  key={slot.id}
+                  slot={slot}
+                  dateIso={todayIso}
+                  subtasksByParent={subtasksByParent}
+                  compact
+                  draggedTaskId={draggedTaskId}
+                  onTaskDragStart={setDraggedTaskId}
+                  onTaskDragEnd={() => {
+                    setDraggedTaskId(null);
+                    setHoverDateIso(null);
+                  }}
+                />
+              ))}
+            </div>
+          )}
+
+          {unslottedOverdueTasks.length > 0 && (
+            <div className="space-y-2.5">
+              {unslottedOverdueTasks.map((task) => (
+                <TodoWeekCard
+                  key={task.id}
+                  task={task}
+                  isOverdueColumn
+                  showProject={showProject}
+                  showSection={showSection}
+                  todayIso={todayIso}
+                  subtasks={subtasksByParent.get(task.id) ?? []}
+                  sectionById={sectionById}
+                  onDragStart={setDraggedTaskId}
+                  onDragEnd={() => {
+                    setDraggedTaskId(null);
+                    setHoverDateIso(null);
+                  }}
+                />
+              ))}
+            </div>
+          )}
         </section>
       )}
 
@@ -526,11 +598,38 @@ export function TodoWeekBoard({
           dayIso,
           todayIso
         );
+        const daySlots = showSlots
+          ? sortTodoSlots(
+              slots.filter((s) =>
+                shouldShowSlotOnDate(
+                  s,
+                  dayIso,
+                  taskById,
+                  todayIso,
+                  nowTimeHm,
+                  slotsOnlyNextOccurrence
+                )
+              )
+            )
+          : [];
+        const slottedIds = new Set<string>();
+        for (const slot of daySlots) {
+          for (const t of getVisibleSlotTasksForDate(
+            slot,
+            dayIso,
+            taskById,
+            showCompleted
+          )) {
+            slottedIds.add(t.id);
+          }
+        }
         const openList = openByDate.get(dayIso) ?? [];
         const doneList = showCompleted
           ? (completedByDate.get(dayIso) ?? [])
           : [];
-        const dayTasks = [...openList, ...doneList];
+        const dayTasks = [...openList, ...doneList].filter(
+          (t) => !slottedIds.has(t.id)
+        );
         const isHover = hoverDateIso === dayIso;
 
         return (
@@ -552,6 +651,7 @@ export function TodoWeekBoard({
               setDraggedTaskId(null);
               setHoverDateIso(null);
               if (id) {
+                removeTaskFromDateSlots(dayIso, id);
                 updateTask(id, { dueDate: dayIso });
               }
             }}
@@ -577,6 +677,27 @@ export function TodoWeekBoard({
                 )}
               </button>
             </div>
+
+            {daySlots.length > 0 && (
+              <div className="space-y-2.5">
+                {daySlots.map((slot) => (
+                  <TodoSlotCard
+                    key={slot.id}
+                    slot={slot}
+                    dateIso={dayIso}
+                    subtasksByParent={subtasksByParent}
+                    showCompleted={showCompleted}
+                    compact
+                    draggedTaskId={draggedTaskId}
+                    onTaskDragStart={setDraggedTaskId}
+                    onTaskDragEnd={() => {
+                      setDraggedTaskId(null);
+                      setHoverDateIso(null);
+                    }}
+                  />
+                ))}
+              </div>
+            )}
 
             {dayTasks.length > 0 && (
               <div className="space-y-2.5">
@@ -695,6 +816,8 @@ export function TodoWeekList({
   completedByDate,
   subtasksByParent,
   showCompleted,
+  showSlots = false,
+  slotsOnlyNextOccurrence = false,
   showProject = true,
   showSection = false,
   defaultProjectId = null,
@@ -702,7 +825,12 @@ export function TodoWeekList({
   unscheduledTasks,
   onSelectDay,
 }: TodoWeekBoardProps) {
-  const { updateTask } = useTodos();
+  const { tasks, slots, updateTask, removeTaskFromDateSlots } = useTodos();
+  const nowTimeHm = useNowTimeHm();
+  const taskById = useMemo(
+    () => new Map(tasks.map((t) => [t.id, t])),
+    [tasks]
+  );
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [hoverDateIso, setHoverDateIso] = useState<
     string | "__unscheduled__" | null
@@ -715,6 +843,7 @@ export function TodoWeekList({
           overdueTasks={overdueTasks}
           subtasksByParent={subtasksByParent}
           todayIso={todayIso}
+          showSlots={showSlots}
           showProject={showProject}
           showSection={showSection}
         />
@@ -725,11 +854,38 @@ export function TodoWeekList({
           dayIso,
           todayIso
         );
+        const daySlots = showSlots
+          ? sortTodoSlots(
+              slots.filter((s) =>
+                shouldShowSlotOnDate(
+                  s,
+                  dayIso,
+                  taskById,
+                  todayIso,
+                  nowTimeHm,
+                  slotsOnlyNextOccurrence
+                )
+              )
+            )
+          : [];
+        const slottedIds = new Set<string>();
+        for (const slot of daySlots) {
+          for (const t of getVisibleSlotTasksForDate(
+            slot,
+            dayIso,
+            taskById,
+            showCompleted
+          )) {
+            slottedIds.add(t.id);
+          }
+        }
         const openList = openByDate.get(dayIso) ?? [];
         const doneList = showCompleted
           ? (completedByDate.get(dayIso) ?? [])
           : [];
-        const dayTasks = [...openList, ...doneList];
+        const dayTasks = [...openList, ...doneList].filter(
+          (t) => !slottedIds.has(t.id)
+        );
         const isHover = hoverDateIso === dayIso;
 
         return (
@@ -751,6 +907,7 @@ export function TodoWeekList({
               setDraggedTaskId(null);
               setHoverDateIso(null);
               if (id) {
+                removeTaskFromDateSlots(dayIso, id);
                 updateTask(id, { dueDate: dayIso });
               }
             }}
@@ -758,7 +915,7 @@ export function TodoWeekList({
               setDraggedTaskId(null);
               setHoverDateIso(null);
             }}
-            className={`space-y-1 transition-colors ${
+            className={`space-y-2.5 transition-colors ${
               isHover
                 ? "rounded-xl bg-secondary/40 p-2 ring-1 ring-primary/50"
                 : ""
@@ -780,6 +937,26 @@ export function TodoWeekList({
                 )}
               </button>
             </div>
+
+            {daySlots.length > 0 && (
+              <div className="space-y-2.5">
+                {daySlots.map((slot) => (
+                  <TodoSlotCard
+                    key={slot.id}
+                    slot={slot}
+                    dateIso={dayIso}
+                    subtasksByParent={subtasksByParent}
+                    showCompleted={showCompleted}
+                    draggedTaskId={draggedTaskId}
+                    onTaskDragStart={setDraggedTaskId}
+                    onTaskDragEnd={() => {
+                      setDraggedTaskId(null);
+                      setHoverDateIso(null);
+                    }}
+                  />
+                ))}
+              </div>
+            )}
 
             {dayTasks.length > 0 && (
               <div>

@@ -37,7 +37,13 @@ import {
   type MentionTriggerKind,
 } from "../lib/inline-mentions";
 import { useTodos } from "../lib/todos-store";
-import { buildTodoProjectHref, projectDisplayName } from "../lib/todos-utils";
+import {
+  buildTodoInboxHref,
+  buildTodoProjectHref,
+  flattenSectionTree,
+  getSectionPathLabel,
+  projectDisplayName,
+} from "../lib/todos-utils";
 import { ItemIcon } from "./ItemIcon";
 
 type MentionDomainContext = "docs" | "finance" | "todos" | null;
@@ -435,38 +441,64 @@ export function InlineMentionMenu() {
       const activeProjects = new Map(
         projects.filter((p) => !p.trashedAt).map((p) => [p.id, p])
       );
-      const priorityProjectId = inTaskTitle
+      const priorityProjectId: string | null = inTaskTitle
         ? active.taskProjectId
         : currentProjectId;
 
-      return [...sections]
-        .filter((s) => activeProjects.has(s.projectId))
-        .sort((a, b) => {
-          const aCur = a.projectId === priorityProjectId ? 0 : 1;
-          const bCur = b.projectId === priorityProjectId ? 0 : 1;
-          return aCur - bCur || a.order - b.order;
-        })
-        .map((sec) => {
-          const proj = activeProjects.get(sec.projectId)!;
+      const containerSectionsMap = new Map<string, typeof sections>();
+      for (const sec of sections) {
+        if (sec.projectId !== null && !activeProjects.has(sec.projectId)) {
+          continue;
+        }
+        const key = sec.projectId ?? "__inbox__";
+        const list = containerSectionsMap.get(key) ?? [];
+        list.push(sec);
+        containerSectionsMap.set(key, list);
+      }
+
+      const orderedContainerKeys = Array.from(containerSectionsMap.keys()).sort(
+        (a, b) => {
+          const priorityKey = priorityProjectId ?? "__inbox__";
+          const aCur = a === priorityKey ? 0 : 1;
+          const bCur = b === priorityKey ? 0 : 1;
+          if (aCur !== bCur) return aCur - bCur;
+          if (a === "__inbox__") return -1;
+          if (b === "__inbox__") return 1;
+          return 0;
+        }
+      );
+
+      const out: MentionSuggestion[] = [];
+      for (const key of orderedContainerKeys) {
+        const containerSecs = containerSectionsMap.get(key) ?? [];
+        const proj = key === "__inbox__" ? undefined : activeProjects.get(key);
+        for (const { section: sec } of flattenSectionTree(containerSecs)) {
+          const isInbox = sec.projectId === null;
           const isInTaskProject =
-            canMoveTaskProject &&
-            active.taskProjectId !== null &&
-            sec.projectId === active.taskProjectId;
-          return {
+            canMoveTaskProject && sec.projectId === active.taskProjectId;
+          const isCurrentContainer = sec.projectId === priorityProjectId;
+          const containerLabel = isInbox
+            ? "Inbox"
+            : proj
+              ? projectDisplayName(proj)
+              : "Project";
+
+          out.push({
             id: `sec:${sec.id}`,
-            label: sec.name,
+            label: getSectionPathLabel(containerSecs, sec.id),
             badge: isInTaskProject
               ? "Move to section"
               : inTaskTitle
                 ? "Link section"
                 : "Section",
-            subtitle:
-              proj.id === priorityProjectId
-                ? `${projectDisplayName(proj)} (current)`
-                : projectDisplayName(proj),
-            href: buildTodoProjectHref(proj, sec),
-            icon: proj.icon,
-            fallbackIcon: "list" as const,
+            subtitle: isCurrentContainer
+              ? `${containerLabel} (current)`
+              : containerLabel,
+            href: isInbox
+              ? buildTodoInboxHref(sec)
+              : buildTodoProjectHref(proj!, sec),
+            ...(proj?.icon ? { icon: proj.icon } : {}),
+            fallbackIcon: isInbox ? ("inbox" as const) : ("list" as const),
             ...(isInTaskProject
               ? {
                   moveAction: {
@@ -476,8 +508,10 @@ export function InlineMentionMenu() {
                   isMoveAction: true,
                 }
               : {}),
-          };
-        });
+          });
+        }
+      }
+      return out;
     }
 
     if (active.context === "finance") {

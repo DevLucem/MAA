@@ -20,13 +20,16 @@ import {
   addDaysIso,
   addMonthsIso,
   formatDayHeader,
+  getVisibleSlotTasksForDate,
   isOverdue,
+  shouldShowSlotOnDate,
+  sortTodoSlots,
   sortTodoTasks,
   type TodoSortBy,
   type TodoTask,
   type TodoViewLayout,
 } from "../../lib/todos-utils";
-import { useTodayIsoDate } from "../../lib/use-client-date";
+import { useNowTimeHm, useTodayIsoDate } from "../../lib/use-client-date";
 import { updateUiPrefs, useUiPrefs } from "../../lib/ui-prefs";
 import { TodoMonthBoard, TodoMonthList } from "./TodoMonthViews";
 import {
@@ -35,6 +38,7 @@ import {
   TodoOverdueSection,
   TodoPriorityBoard,
 } from "./TodoSharedBlocks";
+import { TodoSlotCard } from "./TodoSlotCard";
 import { TodoTaskRow } from "./TodoTaskRow";
 import { TodoViewOptionsButton } from "./TodoViewHeader";
 import { TodoWeekBoard, TodoWeekList } from "./TodoWeekBoard";
@@ -85,18 +89,31 @@ const DEFAULT_TODOS_LAYOUTS: Record<TodosRangeTab, TodoViewLayout> = {
 export function TodosTodayView() {
   const router = useRouter();
   const todayIso = useTodayIsoDate() ?? "";
-  const { hydrated, tasks, activeTasks, openProjectDialog, importProject } =
-    useTodos();
+  const nowTimeHm = useNowTimeHm();
+  const {
+    hydrated,
+    tasks,
+    activeTasks,
+    slots,
+    openProjectDialog,
+    importProject,
+    removeTaskFromDateSlots,
+  } = useTodos();
   const uiPrefs = useUiPrefs();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importError, setImportError] = useState<string | null>(null);
+  const [dayDraggedTaskId, setDayDraggedTaskId] = useState<string | null>(null);
+  const [dayDropHover, setDayDropHover] = useState(false);
 
   const baseId = useId();
   const activeTab: TodosRangeTab = uiPrefs.todosActiveTab ?? "day";
   const [cursorIso, setCursorIso] = useState<string | null>(null);
   const layoutsByTab: Record<TodosRangeTab, TodoViewLayout> =
     uiPrefs.todosLayoutsByTab ?? DEFAULT_TODOS_LAYOUTS;
+  const showSlots = uiPrefs.todosShowSlots ?? true;
+  const showAllSlotOccurrences = uiPrefs.todosShowAllSlotOccurrences ?? false;
+  const slotsOnlyNextOccurrence = !showAllSlotOccurrences;
   const [sortBy, setSortBy] = useState<TodoSortBy>("manual");
   const [showCompleted, setShowCompleted] = useState(false);
 
@@ -205,10 +222,61 @@ export function TodosTodayView() {
     };
   }, [sortBy, tasks, todayIso]);
 
+  const taskById = useMemo(
+    () => new Map(tasks.map((t) => [t.id, t])),
+    [tasks]
+  );
+
   // Day tab computations
+  const daySlots = useMemo(
+    () =>
+      showSlots && selectedIso
+        ? sortTodoSlots(
+            slots.filter((s) =>
+              shouldShowSlotOnDate(
+                s,
+                selectedIso,
+                taskById,
+                todayIso,
+                nowTimeHm,
+                slotsOnlyNextOccurrence
+              )
+            )
+          )
+        : [],
+    [
+      nowTimeHm,
+      selectedIso,
+      showSlots,
+      slots,
+      slotsOnlyNextOccurrence,
+      taskById,
+      todayIso,
+    ]
+  );
+  const daySlottedTaskIds = useMemo(() => {
+    const set = new Set<string>();
+    if (!selectedIso) return set;
+    for (const slot of daySlots) {
+      for (const t of getVisibleSlotTasksForDate(
+        slot,
+        selectedIso,
+        taskById,
+        showCompleted
+      )) {
+        set.add(t.id);
+      }
+    }
+    return set;
+  }, [daySlots, selectedIso, showCompleted, taskById]);
+
   const dayOpenTasks = useMemo(
     () => (selectedIso ? (openByDate.get(selectedIso) ?? []) : []),
     [openByDate, selectedIso]
+  );
+  const dayUnslottedOpenTasks = useMemo(
+    () => dayOpenTasks.filter((t) => !daySlottedTaskIds.has(t.id)),
+    [dayOpenTasks, daySlottedTaskIds]
   );
   const dayCompletedTasks = useMemo(
     () => (selectedIso ? (completedByDate.get(selectedIso) ?? []) : []),
@@ -454,6 +522,17 @@ export function TodosTodayView() {
               onSortChange={setSortBy}
               showCompleted={showCompleted}
               onShowCompletedChange={setShowCompleted}
+              showSlots={showSlots}
+              onShowSlotsChange={(next) =>
+                updateUiPrefs((prev) => ({ ...prev, todosShowSlots: next }))
+              }
+              showAllSlotOccurrences={showAllSlotOccurrences}
+              onShowAllSlotOccurrencesChange={(next) =>
+                updateUiPrefs((prev) => ({
+                  ...prev,
+                  todosShowAllSlotOccurrences: next,
+                }))
+              }
             />
           </div>
         </div>
@@ -528,6 +607,7 @@ export function TodosTodayView() {
                       overdueTasks={overdueTasks}
                       subtasksByParent={subtasksByParent}
                       todayIso={todayIso}
+                      showSlots={showSlots}
                       showProject
                     />
                   </div>
@@ -547,26 +627,78 @@ export function TodosTodayView() {
                     overdueTasks={overdueTasks}
                     subtasksByParent={subtasksByParent}
                     todayIso={todayIso}
+                    showSlots={showSlots}
                     showProject
                   />
                 )}
 
-                <section aria-label={dayHeader.primary} className="space-y-1">
+                <section
+                  aria-label={dayHeader.primary}
+                  onDragOver={(e) => {
+                    if (!dayDraggedTaskId) return;
+                    e.preventDefault();
+                    setDayDropHover(true);
+                  }}
+                  onDragLeave={(e) => {
+                    const nextTarget = e.relatedTarget as Node | null;
+                    if (nextTarget && e.currentTarget.contains(nextTarget)) return;
+                    setDayDropHover(false);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setDayDropHover(false);
+                    const id =
+                      e.dataTransfer.getData("text/plain") || dayDraggedTaskId;
+                    setDayDraggedTaskId(null);
+                    if (id && selectedIso) {
+                      removeTaskFromDateSlots(selectedIso, id);
+                    }
+                  }}
+                  className={`space-y-3 rounded-xl transition-colors ${
+                    dayDropHover ? "bg-secondary/30 p-2 ring-1 ring-primary/40" : ""
+                  }`}
+                >
                   {isViewingToday && overdueTasks.length > 0 && (
                     <h2 className="border-b border-border pb-1.5 text-sm font-semibold text-foreground">
                       {dayHeader.primary} · {dayHeader.secondary}
                     </h2>
                   )}
 
-                  {dayOpenTasks.length > 0 && (
+                  {daySlots.length > 0 && selectedIso && (
+                    <div className="space-y-3">
+                      {daySlots.map((slot) => (
+                        <TodoSlotCard
+                          key={slot.id}
+                          slot={slot}
+                          dateIso={selectedIso}
+                          subtasksByParent={subtasksByParent}
+                          showCompleted={showCompleted}
+                          draggedTaskId={dayDraggedTaskId}
+                          onTaskDragStart={setDayDraggedTaskId}
+                          onTaskDragEnd={() => {
+                            setDayDraggedTaskId(null);
+                            setDayDropHover(false);
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  {dayUnslottedOpenTasks.length > 0 && (
                     <div>
-                      {dayOpenTasks.map((task) => (
+                      {dayUnslottedOpenTasks.map((task) => (
                         <TodoTaskRow
                           key={task.id}
                           task={task}
                           showProject
                           todayIso={todayIso}
                           subtasks={subtasksByParent.get(task.id) ?? []}
+                          draggable
+                          onDragStart={(e) => {
+                            e.dataTransfer.setData("text/plain", task.id);
+                            e.dataTransfer.effectAllowed = "move";
+                            setDayDraggedTaskId(task.id);
+                          }}
                         />
                       ))}
                     </div>
@@ -576,6 +708,7 @@ export function TodosTodayView() {
                 </section>
 
                 {dayOpenTasks.length === 0 &&
+                  daySlots.length === 0 &&
                   (!isViewingToday || overdueTasks.length === 0) && (
                     <div className="rounded-xl border border-dashed border-border bg-surface/60 px-6 py-10 text-center">
                       <Icon
@@ -643,6 +776,8 @@ export function TodosTodayView() {
               completedByDate={completedByDate}
               subtasksByParent={subtasksByParent}
               showCompleted={showCompleted}
+              showSlots={showSlots}
+              slotsOnlyNextOccurrence={slotsOnlyNextOccurrence}
               onSelectDay={(dayIso) => {
                 setCursorIso(dayIso);
                 selectTab("day");
@@ -658,6 +793,8 @@ export function TodosTodayView() {
               completedByDate={completedByDate}
               subtasksByParent={subtasksByParent}
               showCompleted={showCompleted}
+              showSlots={showSlots}
+              slotsOnlyNextOccurrence={slotsOnlyNextOccurrence}
               onSelectDay={(dayIso) => {
                 setCursorIso(dayIso);
                 selectTab("day");
@@ -684,6 +821,8 @@ export function TodosTodayView() {
               completedByDate={completedByDate}
               subtasksByParent={subtasksByParent}
               showCompleted={showCompleted}
+              showSlots={showSlots}
+              slotsOnlyNextOccurrence={slotsOnlyNextOccurrence}
               onSelectDay={(dayIso) => {
                 setCursorIso(dayIso);
                 selectTab("day");
@@ -698,6 +837,8 @@ export function TodosTodayView() {
               completedByDate={completedByDate}
               subtasksByParent={subtasksByParent}
               showCompleted={showCompleted}
+              showSlots={showSlots}
+              slotsOnlyNextOccurrence={slotsOnlyNextOccurrence}
               onSelectDay={(dayIso) => {
                 setCursorIso(dayIso);
                 selectTab("day");

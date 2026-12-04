@@ -12,9 +12,16 @@ import {
 } from "../../lib/database-types";
 import { useTodos } from "../../lib/todos-store";
 import { stripMarkdownLinks } from "../../lib/inline-links";
-import type { TodoTask } from "../../lib/todos-utils";
+import {
+  getVisibleSlotTasksForDate,
+  shouldShowSlotOnDate,
+  sortTodoSlots,
+  type TodoTask,
+} from "../../lib/todos-utils";
+import { useNowTimeHm } from "../../lib/use-client-date";
 import { RichLinkText } from "../RichLinkText";
 import { InlineAddTaskTrigger, TodoOverdueSection } from "./TodoSharedBlocks";
+import { TodoSlotCard } from "./TodoSlotCard";
 import { TodoTaskRow } from "./TodoTaskRow";
 import { formatWeekColumnHeading } from "./TodoWeekBoard";
 
@@ -36,6 +43,8 @@ export interface TodoMonthViewProps {
   completedByDate: Map<string, TodoTask[]>;
   subtasksByParent: Map<string, TodoTask[]>;
   showCompleted: boolean;
+  showSlots?: boolean;
+  slotsOnlyNextOccurrence?: boolean;
   showProject?: boolean;
   showSection?: boolean;
   defaultProjectId?: string | null;
@@ -51,14 +60,28 @@ export function TodoMonthBoard({
   openByDate,
   completedByDate,
   showCompleted,
+  showSlots = false,
+  slotsOnlyNextOccurrence = false,
   showProject = true,
   defaultProjectId = null,
   defaultSectionId = null,
   unscheduledTasks,
   onSelectDay,
 }: TodoMonthViewProps) {
-  const { getProject, toggleTaskComplete, updateTask, openQuickAdd, openTaskModal } =
-    useTodos();
+  const {
+    tasks,
+    slots,
+    getProject,
+    toggleTaskComplete,
+    updateTask,
+    openQuickAdd,
+    openTaskModal,
+  } = useTodos();
+  const nowTimeHm = useNowTimeHm();
+  const taskById = useMemo(
+    () => new Map(tasks.map((t) => [t.id, t])),
+    [tasks]
+  );
 
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [hoverDateIso, setHoverDateIso] = useState<
@@ -212,6 +235,36 @@ export function TodoMonthBoard({
                 </div>
 
                 <div className="space-y-1">
+                  {showSlots &&
+                    sortTodoSlots(
+                      slots.filter((s) =>
+                        shouldShowSlotOnDate(
+                          s,
+                          cell.iso,
+                          taskById,
+                          todayIso,
+                          nowTimeHm,
+                          slotsOnlyNextOccurrence
+                        )
+                      )
+                    )
+                      .slice(0, 2)
+                      .map((slot) => (
+                        <button
+                          key={slot.id}
+                          type="button"
+                          onClick={() => onSelectDay(cell.iso)}
+                          className="flex w-full items-center gap-1 rounded border border-dashed border-border bg-surface/60 px-1.5 py-0.5 text-start text-[10px] font-medium text-foreground transition-colors hover:border-primary/60"
+                        >
+                          <Icon name="clock" className="size-2.5 shrink-0 text-primary" />
+                          {slot.startTime && (
+                            <span className="shrink-0 text-muted tabular-nums">
+                              {slot.startTime}
+                            </span>
+                          )}
+                          <span className="truncate">{slot.name}</span>
+                        </button>
+                      ))}
                   {visibleTasks.map((task) => {
                     const project = task.projectId
                       ? getProject(task.projectId)
@@ -410,6 +463,8 @@ export function TodoMonthList({
   completedByDate,
   subtasksByParent,
   showCompleted,
+  showSlots = false,
+  slotsOnlyNextOccurrence = false,
   showProject = true,
   showSection = false,
   defaultProjectId = null,
@@ -417,7 +472,12 @@ export function TodoMonthList({
   unscheduledTasks,
   onSelectDay,
 }: TodoMonthViewProps) {
-  const { updateTask } = useTodos();
+  const { tasks, slots, updateTask, removeTaskFromDateSlots } = useTodos();
+  const nowTimeHm = useNowTimeHm();
+  const taskById = useMemo(
+    () => new Map(tasks.map((t) => [t.id, t])),
+    [tasks]
+  );
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
   const [hoverDateIso, setHoverDateIso] = useState<
     string | "__unscheduled__" | null
@@ -454,12 +514,24 @@ export function TodoMonthList({
       const doneCount = showCompleted
         ? (completedByDate.get(iso)?.length ?? 0)
         : 0;
-      if (openCount > 0 || doneCount > 0 || iso === todayIso) {
+      const hasSlot =
+        showSlots &&
+        slots.some((s) =>
+          shouldShowSlotOnDate(
+            s,
+            iso,
+            taskById,
+            todayIso,
+            nowTimeHm,
+            slotsOnlyNextOccurrence
+          )
+        );
+      if (openCount > 0 || doneCount > 0 || hasSlot || iso === todayIso) {
         out.push(iso);
       }
     }
     return out;
-  }, [completedByDate, monthParts, openByDate, showCompleted, todayIso]);
+  }, [completedByDate, monthParts, nowTimeHm, openByDate, showCompleted, showSlots, slots, slotsOnlyNextOccurrence, taskById, todayIso]);
 
   const firstDayOfMonthIso = monthParts
     ? formatPlainDate({ year: monthParts.year, month: monthParts.month, day: 1 })
@@ -476,6 +548,7 @@ export function TodoMonthList({
           overdueTasks={overdueTasks}
           subtasksByParent={subtasksByParent}
           todayIso={todayIso}
+          showSlots={showSlots}
           showProject={showProject}
           showSection={showSection}
         />
@@ -508,11 +581,38 @@ export function TodoMonthList({
             dayIso,
             todayIso
           );
+          const daySlots = showSlots
+            ? sortTodoSlots(
+                slots.filter((s) =>
+                  shouldShowSlotOnDate(
+                    s,
+                    dayIso,
+                    taskById,
+                    todayIso,
+                    nowTimeHm,
+                    slotsOnlyNextOccurrence
+                  )
+                )
+              )
+            : [];
+          const slottedIds = new Set<string>();
+          for (const slot of daySlots) {
+            for (const t of getVisibleSlotTasksForDate(
+              slot,
+              dayIso,
+              taskById,
+              showCompleted
+            )) {
+              slottedIds.add(t.id);
+            }
+          }
           const openList = openByDate.get(dayIso) ?? [];
           const doneList = showCompleted
             ? (completedByDate.get(dayIso) ?? [])
             : [];
-          const dayTasks = [...openList, ...doneList];
+          const dayTasks = [...openList, ...doneList].filter(
+            (t) => !slottedIds.has(t.id)
+          );
           const isHover = hoverDateIso === dayIso;
 
           return (
@@ -535,6 +635,7 @@ export function TodoMonthList({
                 setDraggedTaskId(null);
                 setHoverDateIso(null);
                 if (id) {
+                  removeTaskFromDateSlots(dayIso, id);
                   updateTask(id, { dueDate: dayIso });
                 }
               }}
@@ -542,7 +643,7 @@ export function TodoMonthList({
                 setDraggedTaskId(null);
                 setHoverDateIso(null);
               }}
-              className={`space-y-1 transition-colors ${
+              className={`space-y-2.5 transition-colors ${
                 isHover
                   ? "rounded-xl bg-secondary/40 p-2 ring-1 ring-primary/50"
                   : ""
@@ -564,6 +665,26 @@ export function TodoMonthList({
                   )}
                 </button>
               </div>
+
+              {daySlots.length > 0 && (
+                <div className="space-y-2.5">
+                  {daySlots.map((slot) => (
+                    <TodoSlotCard
+                      key={slot.id}
+                      slot={slot}
+                      dateIso={dayIso}
+                      subtasksByParent={subtasksByParent}
+                      showCompleted={showCompleted}
+                      draggedTaskId={draggedTaskId}
+                      onTaskDragStart={setDraggedTaskId}
+                      onTaskDragEnd={() => {
+                        setDraggedTaskId(null);
+                        setHoverDateIso(null);
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
 
               {dayTasks.length > 0 && (
                 <div>

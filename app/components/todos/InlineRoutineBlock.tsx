@@ -20,14 +20,18 @@ import { markdownToPreviewText } from "../../lib/rich-markdown";
 import { useTodos } from "../../lib/todos-store";
 import {
   addDaysIso,
+  buildTodoInboxHref,
   buildTodoProjectHref,
+  collectSectionSubtree,
   computeNextRecurrenceDate,
   flattenProjectTree,
+  flattenSectionTree,
   formatRecurrenceLabel,
   formatTodoDueLabel,
   getDefaultDueDateForRecurrence,
   getNextWeekendIso,
   getNextWeekMondayIso,
+  getSectionPathLabel,
   PRIORITY_META,
   projectDisplayName,
   type TodoProject,
@@ -125,19 +129,18 @@ export function InlineRoutineBlock({
 
   const sourceProjectSections = useMemo(
     () =>
-      effectiveSourceProjectId === "inbox"
-        ? []
-        : sections
-            .filter((s) => s.projectId === effectiveSourceProjectId)
-            .sort(
-              (a, b) =>
-                a.order - b.order || a.createdAt.localeCompare(b.createdAt)
-            ),
+      flattenSectionTree(
+        sections.filter((s) =>
+          effectiveSourceProjectId === "inbox"
+            ? s.projectId === null
+            : s.projectId === effectiveSourceProjectId
+        )
+      ),
     [effectiveSourceProjectId, sections]
   );
 
   const effectiveSourceSectionId = sourceProjectSections.some(
-    (s) => s.id === selectedSourceSectionId
+    ({ section: s }) => s.id === selectedSourceSectionId
   )
     ? selectedSourceSectionId
     : "";
@@ -211,10 +214,7 @@ export function InlineRoutineBlock({
 
       seenIds.add(task.id);
       const proj = task.projectId ? getProject(task.projectId) : undefined;
-      const sec =
-        task.sectionId && task.projectId
-          ? sectionById.get(task.sectionId)
-          : undefined;
+      const sec = task.sectionId ? sectionById.get(task.sectionId) : undefined;
       const onNext = isRecurringTaskOnNextOccurrence(task, effectiveConfig);
       const entry: ResolvedRoutineTask = {
         task,
@@ -237,12 +237,17 @@ export function InlineRoutineBlock({
           considerTask(t);
         }
       } else if (item.kind === "section") {
+        const targetProjId = item.projectId === "inbox" ? null : item.projectId;
+        const containerSecs = sections.filter(
+          (s) => s.projectId === targetProjId
+        );
+        const subtreeIds = collectSectionSubtree(containerSecs, item.sectionId);
         const sectionTasks = activeTasks
           .filter(
             (t) =>
               !t.parentId &&
-              t.projectId === item.projectId &&
-              t.sectionId === item.sectionId
+              t.projectId === targetProjId &&
+              Boolean(t.sectionId && subtreeIds.has(t.sectionId))
           )
           .sort((a, b) => a.order - b.order);
         for (const t of sectionTasks) {
@@ -452,7 +457,7 @@ export function InlineRoutineBlock({
 
   const handleAddSourceSubmit = (event: FormEvent) => {
     event.preventDefault();
-    if (effectiveSourceSectionId && effectiveSourceProjectId !== "inbox") {
+    if (effectiveSourceSectionId) {
       handleAddItem({
         kind: "section",
         projectId: effectiveSourceProjectId,
@@ -489,10 +494,7 @@ export function InlineRoutineBlock({
     for (const task of candidates) {
       const proj = task.projectId ? getProject(task.projectId) : undefined;
       const projLabel = proj ? projectDisplayName(proj).toLowerCase() : "inbox";
-      const sec =
-        task.sectionId && task.projectId
-          ? sectionById.get(task.sectionId)
-          : undefined;
+      const sec = task.sectionId ? sectionById.get(task.sectionId) : undefined;
       const secLabel = sec?.name.toLowerCase() ?? "";
       const titleLower = task.title.toLowerCase();
 
@@ -908,6 +910,12 @@ export function InlineRoutineBlock({
                 scope.kind === "section"
                   ? sectionById.get(scope.sectionId)
                   : undefined;
+              const secLabel = sec
+                ? getSectionPathLabel(
+                    sections.filter((s) => s.projectId === sec.projectId),
+                    sec.id
+                  )
+                : undefined;
               const projLabel = isInbox
                 ? "Inbox"
                 : proj
@@ -915,10 +923,12 @@ export function InlineRoutineBlock({
                   : "Deleted project";
               const fullLabel =
                 scope.kind === "section"
-                  ? `${projLabel} / ${sec?.name ?? "Deleted section"}`
+                  ? `${projLabel} / ${secLabel ?? "Deleted section"}`
                   : projLabel;
               const href = isInbox
-                ? "/todos/inbox"
+                ? buildTodoInboxHref(
+                    scope.kind === "section" ? (sec ?? scope.sectionId) : undefined
+                  )
                 : buildTodoProjectHref(
                     proj ?? scope.projectId,
                     scope.kind === "section" ? (sec ?? scope.sectionId) : undefined
@@ -1015,13 +1025,17 @@ export function InlineRoutineBlock({
             <select
               id={sectionSelectId}
               value={effectiveSourceSectionId}
-              disabled={effectiveSourceProjectId === "inbox"}
               onChange={(e) => setSelectedSourceSectionId(e.currentTarget.value)}
-              className="h-8 w-full rounded-md border border-border bg-canvas px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-60"
+              className="h-8 w-full rounded-md border border-border bg-canvas px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-primary"
             >
-              <option value="">Entire project</option>
-              {sourceProjectSections.map((sec) => (
+              <option value="">
+                {effectiveSourceProjectId === "inbox"
+                  ? "Entire Inbox"
+                  : "Entire project"}
+              </option>
+              {sourceProjectSections.map(({ section: sec, depth }) => (
                 <option key={sec.id} value={sec.id}>
+                  {"\u00A0\u00A0".repeat(depth)}
                   Section: {sec.name}
                 </option>
               ))}

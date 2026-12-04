@@ -29,7 +29,9 @@ import {
   areRecurrencesEqual,
   type DismissedTokenSpan,
   flattenProjectTree,
+  flattenSectionTree,
   formatRecurrenceLabel,
+  formatSlotTimeRange,
   formatTodoDueLabel,
   getDefaultDueDateForRecurrence,
   normalizeLabelName,
@@ -40,6 +42,8 @@ import {
   projectDisplayName,
   type TodoPriority,
   type TodoProject,
+  type TodoRecurrence,
+  type TodoSlot,
   type TodoTask,
   type TodoViewLayout,
 } from "../../lib/todos-utils";
@@ -158,6 +162,395 @@ function TodoQuickAddDialog() {
   );
 }
 
+function TodoSlotDialogInner({
+  mode,
+  slot,
+  defaultDate,
+  onClose,
+}: {
+  mode: "create" | "edit";
+  slot?: TodoSlot;
+  defaultDate?: string;
+  onClose: () => void;
+}) {
+  const todayIso = useTodayIsoDate() ?? "";
+  const { createSlot, updateSlot, deleteSlot } = useTodos();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const headingId = useId();
+  const nameInputId = useId();
+  const dateInputId = useId();
+  const startTimeInputId = useId();
+  const endTimeInputId = useId();
+
+  const [nameInput, setNameInput] = useState(slot?.name ?? "");
+  const [date, setDate] = useState(slot?.date ?? defaultDate ?? todayIso);
+  const [startTime, setStartTime] = useState(slot?.startTime ?? "");
+  const [endTime, setEndTime] = useState(slot?.endTime ?? "");
+  const [recurrence, setRecurrence] = useState<TodoRecurrence | undefined>(
+    slot?.recurrence
+  );
+  const [dismissedSpans, setDismissedSpans] = useState<DismissedTokenSpan[]>(
+    () => {
+      if (mode !== "edit" || !slot?.name.trim()) return [];
+      return parseTodoQuickInput(slot.name, todayIso, [])
+        .tokens.filter(
+          (t) =>
+            t.kind === "dueDate" ||
+            t.kind === "dueTime" ||
+            t.kind === "recurrence"
+        )
+        .map((t) => ({ start: t.start, end: t.end, text: t.text }));
+    }
+  );
+  const [touched, setTouched] = useState<{
+    date?: boolean;
+    time?: boolean;
+    recurrence?: boolean;
+  }>({});
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) {
+      dialog.showModal();
+    }
+  }, []);
+
+  useDialogLightDismissFallback(dialogRef, true);
+
+  const parsed = useMemo(() => {
+    if (!nameInput.trim()) return null;
+    const rawParsed = parseTodoQuickInput(nameInput, todayIso, [], {
+      ignoredSpans: dismissedSpans,
+    });
+    const relevantTokens = rawParsed.tokens.filter(
+      (t) =>
+        t.kind === "dueDate" ||
+        t.kind === "dueTime" ||
+        t.kind === "recurrence"
+    );
+    const parts: string[] = [];
+    let cursor = 0;
+    for (const tok of relevantTokens) {
+      if (tok.start > cursor) parts.push(nameInput.slice(cursor, tok.start));
+      cursor = Math.max(cursor, tok.end);
+    }
+    if (cursor < nameInput.length) parts.push(nameInput.slice(cursor));
+    const cleanedName = parts.join(" ").replace(/\s+/g, " ").trim();
+    return {
+      cleanedName,
+      tokens: relevantTokens,
+      dueDate: rawParsed.dueDate,
+      dueDateInferred: rawParsed.dueDateInferred,
+      startTime: rawParsed.dueTime,
+      endTime: rawParsed.endTime,
+      recurrence: rawParsed.recurrence,
+    };
+  }, [dismissedSpans, nameInput, todayIso]);
+
+  const effectiveDate =
+    !touched.date && parsed?.dueDate
+      ? !parsed.dueDateInferred
+        ? parsed.dueDate
+        : date || parsed.dueDate
+      : date || todayIso;
+  const effectiveStartTime =
+    !touched.time && parsed?.startTime ? parsed.startTime : startTime;
+  const effectiveEndTime =
+    !touched.time && (parsed?.startTime || parsed?.endTime)
+      ? (parsed.endTime ?? "")
+      : endTime;
+  const effectiveRecurrence =
+    !touched.recurrence && parsed?.recurrence ? parsed.recurrence : recurrence;
+
+  const handleNameChange = (nextValue: string) => {
+    const nextDismissed = adjustDismissedSpans(
+      nameInput,
+      nextValue,
+      dismissedSpans
+    );
+    const nextRaw = nextValue.trim()
+      ? parseTodoQuickInput(nextValue, todayIso, [], {
+          ignoredSpans: nextDismissed,
+        })
+      : null;
+
+    setTouched((prev) => {
+      if (!prev.date && !prev.time && !prev.recurrence) return prev;
+      const updated = { ...prev };
+      let changed = false;
+      if (prev.date && nextRaw?.dueDate !== parsed?.dueDate) {
+        delete updated.date;
+        changed = true;
+      }
+      if (
+        prev.time &&
+        (nextRaw?.dueTime !== parsed?.startTime ||
+          nextRaw?.endTime !== parsed?.endTime)
+      ) {
+        delete updated.time;
+        changed = true;
+      }
+      if (
+        prev.recurrence &&
+        !areRecurrencesEqual(nextRaw?.recurrence, parsed?.recurrence)
+      ) {
+        delete updated.recurrence;
+        changed = true;
+      }
+      return changed ? updated : prev;
+    });
+
+    setDismissedSpans(nextDismissed);
+    setNameInput(nextValue);
+  };
+
+  const handleDismissToken = (token: ParsedQuickTodoToken) => {
+    setDismissedSpans((prev) => [
+      ...prev,
+      { start: token.start, end: token.end, text: token.text },
+    ]);
+  };
+
+  const handleSubmit = (event?: FormEvent) => {
+    event?.preventDefault();
+    const finalName = (parsed?.cleanedName || nameInput).trim();
+    if (!finalName) return;
+
+    const finalDate = effectiveDate || todayIso;
+    if (mode === "edit" && slot) {
+      updateSlot(slot.id, {
+        name: finalName,
+        date: finalDate,
+        startTime: effectiveStartTime || undefined,
+        endTime: effectiveEndTime || undefined,
+        recurrence: effectiveRecurrence,
+      });
+    } else {
+      createSlot({
+        name: finalName,
+        date: finalDate,
+        startTime: effectiveStartTime || undefined,
+        endTime: effectiveEndTime || undefined,
+        recurrence: effectiveRecurrence,
+      });
+    }
+    onClose();
+  };
+
+  const timeRangePreview = formatSlotTimeRange(
+    effectiveStartTime || undefined,
+    effectiveEndTime || undefined
+  );
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={headingId}
+      {...({ closedby: "any" } as Record<string, string>)}
+      onClose={onClose}
+      className="settings-dialog m-auto w-[min(92vw,34rem)] overflow-visible rounded-xl border border-border bg-surface p-0 text-foreground shadow-2xl"
+    >
+      <div className="flex items-center justify-between border-b border-border px-4 py-3">
+        <div className="flex items-center gap-2">
+          <Icon name="clock" className="size-4 text-primary" />
+          <h2 id={headingId} className="text-sm font-semibold text-foreground">
+            {mode === "edit" ? "Edit slot" : "Add slot"}
+          </h2>
+        </div>
+        <button
+          type="button"
+          aria-label="Close slot dialog"
+          onClick={onClose}
+          className="inline-flex size-7 items-center justify-center rounded-md text-muted transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+        >
+          <Icon name="x" className="size-4" />
+        </button>
+      </div>
+
+      <form onSubmit={handleSubmit} className="space-y-4 p-4">
+        <div className="rounded-lg border border-border bg-canvas px-3 py-2.5">
+          <label htmlFor={nameInputId} className="sr-only">
+            Slot name
+          </label>
+          <SmartTaskTitleInput
+            id={nameInputId}
+            autoFocus
+            value={nameInput}
+            tokens={parsed?.tokens ?? []}
+            onChange={handleNameChange}
+            onDismissToken={handleDismissToken}
+            onSubmit={handleSubmit}
+            onEscape={onClose}
+            placeholder="e.g., Deep Work 7am-9am every weekday"
+            className="text-sm font-medium"
+          />
+
+          {(timeRangePreview || effectiveDate || effectiveRecurrence) && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2">
+              {timeRangePreview && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-foreground tabular-nums">
+                  <Icon name="clock" className="size-3 text-primary" />
+                  {timeRangePreview}
+                </span>
+              )}
+              {effectiveDate && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-foreground">
+                  <Icon name="calendar" className="size-3 text-primary" />
+                  {formatTodoDueLabel(effectiveDate, undefined, todayIso).label}
+                </span>
+              )}
+              {effectiveRecurrence && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-primary">
+                  <Icon name="repeat" className="size-3" />
+                  {formatRecurrenceLabel(effectiveRecurrence)}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="space-y-1">
+            <label
+              htmlFor={dateInputId}
+              className="block text-[11px] font-semibold tracking-wider text-muted uppercase"
+            >
+              Date
+            </label>
+            <input
+              id={dateInputId}
+              type="date"
+              min={todayIso || undefined}
+              value={effectiveDate}
+              onChange={(e) => {
+                setDate(e.target.value);
+                setTouched((p) => ({ ...p, date: true }));
+              }}
+              className="h-8 w-full rounded-md border border-border bg-canvas px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label
+              htmlFor={startTimeInputId}
+              className="block text-[11px] font-semibold tracking-wider text-muted uppercase"
+            >
+              Start time
+            </label>
+            <input
+              id={startTimeInputId}
+              type="time"
+              value={effectiveStartTime}
+              onChange={(e) => {
+                setStartTime(e.target.value);
+                setEndTime(effectiveEndTime);
+                setTouched((p) => ({ ...p, time: true }));
+              }}
+              className="h-8 w-full rounded-md border border-border bg-canvas px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <label
+              htmlFor={endTimeInputId}
+              className="block text-[11px] font-semibold tracking-wider text-muted uppercase"
+            >
+              End time
+            </label>
+            <input
+              id={endTimeInputId}
+              type="time"
+              value={effectiveEndTime}
+              onChange={(e) => {
+                setStartTime(effectiveStartTime);
+                setEndTime(e.target.value);
+                setTouched((p) => ({ ...p, time: true }));
+              }}
+              className="h-8 w-full rounded-md border border-border bg-canvas px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <span className="block text-[11px] font-semibold tracking-wider text-muted uppercase">
+            Repeat
+          </span>
+          <TodoRecurrenceControl
+            value={effectiveRecurrence}
+            onChange={(nextRec) => {
+              setRecurrence(nextRec);
+              setTouched((p) => ({ ...p, recurrence: true }));
+              if (nextRec && !effectiveDate && todayIso) {
+                setDate(getDefaultDueDateForRecurrence(nextRec, todayIso));
+              }
+            }}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
+          {mode === "edit" && slot ? (
+            <button
+              type="button"
+              onClick={() => {
+                deleteSlot(slot.id);
+                onClose();
+              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-danger/35 px-3 text-xs font-medium text-danger transition-colors hover:bg-danger/10 focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              <Icon name="trash" className="size-3.5" />
+              Delete slot
+            </button>
+          ) : (
+            <span />
+          )}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex h-8 items-center rounded-md border border-border px-3 text-xs font-medium text-muted transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={!(parsed?.cleanedName || nameInput).trim()}
+              className="primary inline-flex h-8 items-center rounded-md px-3.5 text-xs font-medium disabled:opacity-45"
+            >
+              {mode === "edit" ? "Save slot" : "Add slot"}
+            </button>
+          </div>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+function TodoSlotDialog() {
+  const { slotDialogRequest, closeSlotDialog, slots } = useTodos();
+  if (!slotDialogRequest) return null;
+  if (slotDialogRequest.mode === "edit") {
+    const slot = slots.find((s) => s.id === slotDialogRequest.slotId);
+    if (!slot) return null;
+    return (
+      <TodoSlotDialogInner
+        key={`edit-${slot.id}`}
+        mode="edit"
+        slot={slot}
+        onClose={closeSlotDialog}
+      />
+    );
+  }
+  return (
+    <TodoSlotDialogInner
+      key={`create-${slotDialogRequest.defaultDate ?? "today"}`}
+      mode="create"
+      defaultDate={slotDialogRequest.defaultDate}
+      onClose={closeSlotDialog}
+    />
+  );
+}
+
 function TodoTaskDetailInner({ task }: { task: TodoTask }) {
   const router = useRouter();
   const todayIso = useTodayIsoDate() ?? "";
@@ -219,12 +612,13 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
     [projects]
   );
 
-  const projectSections = useMemo(() => {
-    if (!task.projectId) return [];
-    return sections
-      .filter((s) => s.projectId === task.projectId)
-      .sort((a, b) => a.order - b.order);
-  }, [sections, task.projectId]);
+  const projectSections = useMemo(
+    () =>
+      flattenSectionTree(
+        sections.filter((s) => s.projectId === task.projectId)
+      ),
+    [sections, task.projectId]
+  );
 
   const subtasks = useMemo(
     () =>
@@ -484,7 +878,9 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
               title={taskLinkCopied ? "Copied task link" : "Copy task link"}
               onClick={async () => {
                 const taskSection = task.sectionId
-                  ? projectSections.find((s) => s.id === task.sectionId)
+                  ? projectSections.find(
+                      ({ section: s }) => s.id === task.sectionId
+                    )?.section
                   : undefined;
                 const href = buildTodoTaskHref(task, project, taskSection);
                 const url = `${window.location.origin}${href}`;
@@ -523,7 +919,7 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
           {/* Left main column */}
           <div className="scroll-region min-w-0 flex-1 space-y-5 p-5">
             <div className="flex items-start gap-3">
-              <label className="mt-1 inline-flex size-11 -m-3 shrink-0 cursor-pointer items-center justify-center">
+              <label className="relative mt-2 inline-flex size-4 shrink-0 cursor-pointer items-center justify-center before:absolute before:-inset-2">
                 <input
                   type="checkbox"
                   checked={task.completed}
@@ -534,7 +930,7 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
                       : `Complete "${task.title}"`
                   }
                   onChange={() => toggleTaskComplete(task.id)}
-                  className="todo-checkbox text-lg"
+                  className="todo-checkbox text-base"
                 />
               </label>
 
@@ -627,14 +1023,14 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
                         className="flex items-center justify-between gap-2 px-3 py-2"
                       >
                         <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                          <label className="inline-flex size-8 -m-1.5 shrink-0 cursor-pointer items-center justify-center">
+                          <label className="relative inline-flex size-3.5 shrink-0 cursor-pointer items-center justify-center before:absolute before:-inset-2">
                             <input
                               type="checkbox"
                               checked={sub.completed}
                               data-priority={sub.priority}
                               aria-label={`Complete sub-task "${sub.title}"`}
                               onChange={() => toggleTaskComplete(sub.id)}
-                              className="todo-checkbox text-sm"
+                              className="todo-checkbox text-xs"
                             />
                           </label>
                           <div className="relative min-w-0 flex-1">
@@ -803,8 +1199,9 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
                   className="h-8 w-full rounded-md border border-border bg-canvas px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-primary"
                 >
                   <option value="">No section</option>
-                  {projectSections.map((sec) => (
+                  {projectSections.map(({ section: sec, depth }) => (
                     <option key={sec.id} value={sec.id}>
+                      {"\u00A0".repeat(depth * 2)}
                       {sec.name}
                     </option>
                   ))}
@@ -1523,6 +1920,7 @@ export function TodoDialogsHost() {
     hydrated,
     getTask,
     quickAddRequest,
+    slotDialogRequest,
     activeTaskModalId,
     projectDialogRequest,
     openQuickAdd,
@@ -1606,6 +2004,7 @@ export function TodoDialogsHost() {
 
   const anyModalOpen =
     quickAddRequest !== null ||
+    slotDialogRequest !== null ||
     activeTaskModalId !== null ||
     projectDialogRequest !== null ||
     settingsOpen;
@@ -1647,6 +2046,7 @@ export function TodoDialogsHost() {
   return (
     <>
       <TodoQuickAddDialog />
+      <TodoSlotDialog />
       <TodoTaskDetailDialog />
       <TodoProjectDialog />
       <TodoToastHost suppressed={anyModalOpen} />

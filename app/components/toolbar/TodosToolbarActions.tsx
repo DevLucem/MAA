@@ -20,10 +20,9 @@ import { useToolbarMenu } from "./useToolbarMenu";
 const menuItemClass =
   "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm text-foreground transition-colors hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-none";
 
-/** Right-aligned Todos toolbar actions: Quick Add, Copy link, and optional project `...` menu. */
+/** Right-aligned Todos toolbar actions: Add slot, Copy link, and optional project `...` menu. */
 export function TodosToolbarActions({
   project,
-  defaultProjectId,
   copiedLabel,
   onCopyLink,
   onFlashLabel,
@@ -41,7 +40,7 @@ export function TodosToolbarActions({
     labels,
     tasks,
     countByProject,
-    openQuickAdd,
+    openSlotDialog,
     openProjectDialog,
     toggleProjectFavorite,
     updateProject,
@@ -67,16 +66,12 @@ export function TodosToolbarActions({
 
       <button
         type="button"
-        title="Add task (Q)"
-        onClick={() =>
-          openQuickAdd(
-            defaultProjectId !== undefined ? { defaultProjectId } : {}
-          )
-        }
+        title="Add slot"
+        onClick={() => openSlotDialog({ mode: "create" })}
         className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary"
       >
         <Icon name="plus" className="size-3.5 text-primary" />
-        <span className="hidden sm:inline">Add task</span>
+        <span className="hidden sm:inline">Add slot</span>
       </button>
 
       <button

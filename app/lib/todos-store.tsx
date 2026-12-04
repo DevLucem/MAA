@@ -31,12 +31,14 @@ import {
   normalizePlainDateIso,
   normalizeRecurrence,
   repairProjectHierarchy,
+  repairSectionHierarchy,
   type TodoComment,
   type TodoLabel,
   type TodoPriority,
   type TodoProject,
   type TodoRecurrence,
   type TodoSection,
+  type TodoSlot,
   type TodoTask,
   type TodoViewLayout,
 } from "./todos-utils";
@@ -101,6 +103,22 @@ export type ProjectDialogRequest =
   | { mode: "create"; parentId?: string }
   | { mode: "edit"; project: TodoProject };
 
+export interface CreateSlotInput {
+  name: string;
+  date: string;
+  startTime?: string;
+  endTime?: string;
+  recurrence?: TodoRecurrence;
+}
+
+export type SlotPatch = Partial<
+  Pick<TodoSlot, "name" | "date" | "startTime" | "endTime" | "recurrence" | "order">
+>;
+
+export type SlotDialogRequest =
+  | { mode: "create"; defaultDate?: string }
+  | { mode: "edit"; slotId: string };
+
 export interface TodoToast {
   id: string;
   message: string;
@@ -117,6 +135,7 @@ interface TodosContextValue {
   labels: TodoLabel[];
   tasks: TodoTask[];
   activeTasks: TodoTask[];
+  slots: TodoSlot[];
   inboxCount: number;
   todayCount: number;
   overdueCount: number;
@@ -133,10 +152,14 @@ interface TodosContextValue {
     projects: number;
     tasks: number;
   };
-  createSection: (projectId: string, name: string) => TodoSection;
+  createSection: (
+    projectId: string | null,
+    name: string,
+    parentId?: string | null
+  ) => TodoSection;
   updateSection: (
     id: string,
-    patch: Partial<Pick<TodoSection, "name" | "collapsed" | "order">>
+    patch: Partial<Pick<TodoSection, "name" | "collapsed" | "order" | "parentId">>
   ) => void;
   deleteSection: (id: string) => void;
   upsertLabel: (
@@ -163,9 +186,23 @@ interface TodosContextValue {
   ) => void;
   addComment: (taskId: string, text: string) => TodoComment | null;
   deleteComment: (taskId: string, commentId: string) => void;
+  createSlot: (input: CreateSlotInput) => TodoSlot;
+  updateSlot: (id: string, patch: SlotPatch) => void;
+  deleteSlot: (id: string) => void;
+  assignTaskToSlot: (
+    slotId: string,
+    dateIso: string,
+    taskId: string,
+    options?: { syncDueDate?: boolean }
+  ) => void;
+  unassignTaskFromSlot: (slotId: string, dateIso: string, taskId: string) => void;
+  removeTaskFromDateSlots: (dateIso: string, taskId: string) => void;
   quickAddRequest: QuickAddRequest | null;
   openQuickAdd: (request?: QuickAddRequest) => void;
   closeQuickAdd: () => void;
+  slotDialogRequest: SlotDialogRequest | null;
+  openSlotDialog: (request?: SlotDialogRequest) => void;
+  closeSlotDialog: () => void;
   activeTaskModalId: string | null;
   openTaskModal: (taskId: string) => void;
   closeTaskModal: () => void;
@@ -220,6 +257,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
   const [allSections, setAllSections] = useState<TodoSection[]>([]);
   const [allLabels, setAllLabels] = useState<TodoLabel[]>([]);
   const [allTasks, setAllTasks] = useState<TodoTask[]>([]);
+  const [allSlots, setAllSlots] = useState<TodoSlot[]>([]);
   const [hydratedRevision, setHydratedRevision] = useState(0);
   const lastAppliedRevisionRef = useRef(0);
 
@@ -227,6 +265,8 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
 
   const [quickAddRequest, setQuickAddRequest] =
     useState<QuickAddRequest | null>(null);
+  const [slotDialogRequest, setSlotDialogRequest] =
+    useState<SlotDialogRequest | null>(null);
   const [activeTaskModalId, setActiveTaskModalId] = useState<string | null>(
     null
   );
@@ -244,6 +284,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
     setAllSections(todos.sections);
     setAllLabels(todos.labels);
     setAllTasks(todos.tasks);
+    setAllSlots(todos.slots ?? []);
     setHydratedRevision(loadRevision);
   }, [initialState, loadRevision, loaded]);
 
@@ -275,7 +316,10 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
   );
 
   const sections = useMemo(
-    () => allSections.filter((s) => !hiddenProjectIds.has(s.projectId)),
+    () =>
+      allSections.filter(
+        (s) => s.projectId === null || !hiddenProjectIds.has(s.projectId)
+      ),
     [allSections, hiddenProjectIds]
   );
 
@@ -495,34 +539,67 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
           removeIds.add(sub);
         }
       }
-      const removedTasks = allTasks.filter(
-        (t) => t.projectId !== null && removeIds.has(t.projectId)
-      ).length;
+      const removedTaskIds = new Set(
+        allTasks
+          .filter((t) => t.projectId !== null && removeIds.has(t.projectId))
+          .map((t) => t.id)
+      );
+      const removedTasks = removedTaskIds.size;
       setAllProjects((prev) => prev.filter((p) => !removeIds.has(p.id)));
       setAllSections((prev) =>
-        prev.filter((s) => !removeIds.has(s.projectId))
+        prev.filter((s) => s.projectId === null || !removeIds.has(s.projectId))
       );
       setAllTasks((prev) =>
         prev.filter((t) => t.projectId === null || !removeIds.has(t.projectId))
       );
+      if (removedTaskIds.size > 0) {
+        setAllSlots((prev) =>
+          prev.map((slot) => {
+            if (!slot.taskIds) return slot;
+            const filtered = slot.taskIds.filter((tid) => !removedTaskIds.has(tid));
+            if (filtered.length === slot.taskIds.length) return slot;
+            const next: TodoSlot = { ...slot };
+            if (filtered.length > 0) next.taskIds = filtered;
+            else delete next.taskIds;
+            return next;
+          })
+        );
+      }
       return { projects: removeIds.size, tasks: removedTasks };
     },
     [allProjects, allTasks]
   );
 
   const createSection = useCallback(
-    (projectId: string, name: string): TodoSection => {
+    (
+      projectId: string | null,
+      name: string,
+      parentId?: string | null
+    ): TodoSection => {
+      const requestedParentId = parentId?.trim() || undefined;
+      const validParentId =
+        requestedParentId &&
+        allSections.some(
+          (s) => s.id === requestedParentId && s.projectId === projectId
+        )
+          ? requestedParentId
+          : undefined;
       const maxOrder = allSections
-        .filter((s) => s.projectId === projectId)
+        .filter(
+          (s) =>
+            s.projectId === projectId &&
+            (s.parentId ?? undefined) === validParentId
+        )
         .reduce((max, s) => Math.max(max, s.order), -1);
       const section: TodoSection = {
         id: createId(),
         projectId,
+        ...(validParentId ? { parentId: validParentId } : {}),
         name: name.trim() || "Untitled section",
         order: maxOrder + 1,
         createdAt: new Date().toISOString(),
       };
-      setAllSections((prev) => [...prev, section]);
+      setAllSections((prev) => repairSectionHierarchy([...prev, section]));
       return section;
     },
     [allSections]
@@ -531,36 +608,70 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
   const updateSection = useCallback(
     (
       id: string,
-      patch: Partial<Pick<TodoSection, "name" | "collapsed" | "order">>
+      patch: Partial<Pick<TodoSection, "name" | "collapsed" | "order" | "parentId">>
     ) => {
       setAllSections((prev) =>
-        prev.map((s) => {
-          if (s.id !== id) return s;
-          const next = { ...s };
-          if (patch.name !== undefined) next.name = patch.name;
-          if (patch.collapsed !== undefined) {
-            if (patch.collapsed) next.collapsed = true;
-            else delete next.collapsed;
-          }
-          if (patch.order !== undefined) next.order = patch.order;
-          return next;
-        })
+        repairSectionHierarchy(
+          prev.map((s) => {
+            if (s.id !== id) return s;
+            const next = { ...s };
+            if (patch.name !== undefined) next.name = patch.name;
+            if (patch.collapsed !== undefined) {
+              if (patch.collapsed) next.collapsed = true;
+              else delete next.collapsed;
+            }
+            if (patch.order !== undefined) next.order = patch.order;
+            if ("parentId" in patch) {
+              const cleanParent = patch.parentId?.trim() || undefined;
+              const validTarget =
+                cleanParent &&
+                cleanParent !== id &&
+                prev.some(
+                  (cand) => cand.id === cleanParent && cand.projectId === s.projectId
+                );
+              if (validTarget) next.parentId = cleanParent;
+              else delete next.parentId;
+            }
+            return next;
+          })
+        )
       );
     },
     []
   );
 
-  const deleteSection = useCallback((id: string) => {
-    setAllSections((prev) => prev.filter((s) => s.id !== id));
-    setAllTasks((prev) =>
-      prev.map((t) => {
-        if (t.sectionId !== id) return t;
-        const { sectionId: _s, ...rest } = t;
-        void _s;
-        return rest;
-      })
-    );
-  }, []);
+  const deleteSection = useCallback(
+    (id: string) => {
+      const promotedParentId = allSections.find((s) => s.id === id)?.parentId;
+      setAllSections((prev) => {
+        const prevTarget = prev.find((s) => s.id === id);
+        const nextParentId = prevTarget?.parentId;
+        return repairSectionHierarchy(
+          prev
+            .filter((s) => s.id !== id)
+            .map((s) => {
+              if (s.parentId !== id) return s;
+              const updated = { ...s };
+              if (nextParentId) updated.parentId = nextParentId;
+              else delete updated.parentId;
+              return updated;
+            })
+        );
+      });
+      setAllTasks((prev) =>
+        prev.map((t) => {
+          if (t.sectionId !== id) return t;
+          if (promotedParentId) {
+            return { ...t, sectionId: promotedParentId };
+          }
+          const { sectionId: _s, ...rest } = t;
+          void _s;
+          return rest;
+        })
+      );
+    },
+    [allSections]
+  );
 
   const upsertLabel = useCallback(
     (
@@ -663,11 +774,8 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
           : parent
             ? parent.projectId
             : null;
-      const sectionId = parent
-        ? undefined
-        : projectId && input.sectionId
-          ? input.sectionId
-          : undefined;
+      const sectionId =
+        !parent && input.sectionId ? input.sectionId : undefined;
       const recurrence = normalizeRecurrence(input.recurrence);
       const rawDueDate = normalizePlainDateIso(input.dueDate);
       const dueDate =
@@ -742,12 +850,12 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
           }
           if (patch.projectId !== undefined) {
             next.projectId = patch.projectId;
-            if (patch.projectId === null || projectChanged) {
+            if (projectChanged) {
               delete next.sectionId;
             }
           }
           if ("sectionId" in patch) {
-            if (patch.sectionId && next.projectId) {
+            if (patch.sectionId) {
               next.sectionId = patch.sectionId;
             } else {
               delete next.sectionId;
@@ -845,6 +953,17 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       const removedTasks = allTasks.filter((t) => removeIds.has(t.id));
 
       setAllTasks((prev) => prev.filter((t) => !removeIds.has(t.id)));
+      setAllSlots((prev) =>
+        prev.map((slot) => {
+          if (!slot.taskIds) return slot;
+          const filtered = slot.taskIds.filter((tid) => !removeIds.has(tid));
+          if (filtered.length === slot.taskIds.length) return slot;
+          const next: TodoSlot = { ...slot };
+          if (filtered.length > 0) next.taskIds = filtered;
+          else delete next.taskIds;
+          return next;
+        })
+      );
       setActiveTaskModalId((curr) =>
         curr && removeIds.has(curr) ? null : curr
       );
@@ -1042,14 +1161,12 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
         const nextProjectId =
           target.projectId !== undefined ? target.projectId : moving.projectId;
         const nextSectionId =
-          nextProjectId === null
-            ? undefined
-            : target.sectionId !== undefined
-              ? (target.sectionId ?? undefined)
-              : target.projectId !== undefined &&
-                  target.projectId !== moving.projectId
-                ? undefined
-                : moving.sectionId;
+          target.sectionId !== undefined
+            ? (target.sectionId ?? undefined)
+            : target.projectId !== undefined &&
+                target.projectId !== moving.projectId
+              ? undefined
+              : moving.sectionId;
 
         const projectChanged = nextProjectId !== moving.projectId;
         const subtreeIds = projectChanged
@@ -1162,6 +1279,167 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
   }, []);
   const closeQuickAdd = useCallback(() => setQuickAddRequest(null), []);
 
+  const openSlotDialog = useCallback((request?: SlotDialogRequest) => {
+    setSlotDialogRequest(request ?? { mode: "create" });
+  }, []);
+  const closeSlotDialog = useCallback(() => setSlotDialogRequest(null), []);
+
+  const createSlot = useCallback(
+    (input: CreateSlotInput): TodoSlot => {
+      const nowIso = new Date().toISOString();
+      const date =
+        normalizePlainDateIso(input.date) ?? formatPlainDate(todayPlainDate());
+      const startTime = normalizeDueTime(input.startTime);
+      const endTime = normalizeDueTime(input.endTime);
+      const recurrence = normalizeRecurrence(input.recurrence);
+      const maxOrder = allSlots.reduce((max, s) => Math.max(max, s.order), -1);
+
+      const slot: TodoSlot = {
+        id: createId(),
+        name: input.name.trim() || "Untitled slot",
+        date,
+        ...(startTime ? { startTime } : {}),
+        ...(endTime ? { endTime } : {}),
+        ...(recurrence ? { recurrence } : {}),
+        order: maxOrder + 1,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      setAllSlots((prev) => [...prev, slot]);
+      return slot;
+    },
+    [allSlots]
+  );
+
+  const updateSlot = useCallback((id: string, patch: SlotPatch) => {
+    const nowIso = new Date().toISOString();
+    setAllSlots((prev) =>
+      prev.map((slot) => {
+        if (slot.id !== id) return slot;
+        const next: TodoSlot = { ...slot, updatedAt: nowIso };
+        if (patch.name !== undefined) {
+          next.name = patch.name.trim() || slot.name;
+        }
+        if (patch.date !== undefined) {
+          const norm = normalizePlainDateIso(patch.date);
+          if (norm) next.date = norm;
+        }
+        if ("startTime" in patch) {
+          const norm = normalizeDueTime(patch.startTime);
+          if (norm) next.startTime = norm;
+          else delete next.startTime;
+        }
+        if ("endTime" in patch) {
+          const norm = normalizeDueTime(patch.endTime);
+          if (norm) next.endTime = norm;
+          else delete next.endTime;
+        }
+        if ("recurrence" in patch) {
+          const norm = normalizeRecurrence(patch.recurrence);
+          if (norm) next.recurrence = norm;
+          else delete next.recurrence;
+        }
+        if (patch.order !== undefined) {
+          next.order = patch.order;
+        }
+        return next;
+      })
+    );
+  }, []);
+
+  const deleteSlot = useCallback((id: string) => {
+    setAllSlots((prev) => prev.filter((s) => s.id !== id));
+    setSlotDialogRequest((curr) =>
+      curr && curr.mode === "edit" && curr.slotId === id ? null : curr
+    );
+  }, []);
+
+  const assignTaskToSlot = useCallback(
+    (
+      slotId: string,
+      dateIso: string,
+      taskId: string,
+      options?: { syncDueDate?: boolean }
+    ) => {
+      const normDate = normalizePlainDateIso(dateIso);
+      if (!taskId) return;
+      const nowIso = new Date().toISOString();
+
+      setAllSlots((prev) =>
+        prev.map((slot) => {
+          const existing = slot.taskIds ?? [];
+          if (slot.id === slotId) {
+            if (existing.includes(taskId)) return slot;
+            return {
+              ...slot,
+              updatedAt: nowIso,
+              taskIds: [...existing, taskId],
+            };
+          }
+          if (!existing.includes(taskId)) return slot;
+          const remaining = existing.filter((id) => id !== taskId);
+          const next: TodoSlot = { ...slot, updatedAt: nowIso };
+          if (remaining.length > 0) next.taskIds = remaining;
+          else delete next.taskIds;
+          return next;
+        })
+      );
+
+      // Preserve undated tasks as undated; only re-date tasks that already have a different dueDate.
+      if (options?.syncDueDate && normDate) {
+        setAllTasks((prev) =>
+          prev.map((t) =>
+            t.id === taskId && t.dueDate && t.dueDate !== normDate
+              ? { ...t, dueDate: normDate, updatedAt: nowIso }
+              : t
+          )
+        );
+      }
+    },
+    []
+  );
+
+  const unassignTaskFromSlot = useCallback(
+    (slotId: string, _dateIso: string, taskId: string) => {
+      if (!taskId) return;
+      const nowIso = new Date().toISOString();
+
+      setAllSlots((prev) =>
+        prev.map((slot) => {
+          if (slot.id !== slotId) return slot;
+          const existing = slot.taskIds;
+          if (!existing || !existing.includes(taskId)) return slot;
+          const remaining = existing.filter((id) => id !== taskId);
+          const next: TodoSlot = { ...slot, updatedAt: nowIso };
+          if (remaining.length > 0) next.taskIds = remaining;
+          else delete next.taskIds;
+          return next;
+        })
+      );
+    },
+    []
+  );
+
+  const removeTaskFromDateSlots = useCallback(
+    (_dateIso: string, taskId: string) => {
+      if (!taskId) return;
+      const nowIso = new Date().toISOString();
+
+      setAllSlots((prev) =>
+        prev.map((slot) => {
+          const existing = slot.taskIds;
+          if (!existing || !existing.includes(taskId)) return slot;
+          const remaining = existing.filter((id) => id !== taskId);
+          const next: TodoSlot = { ...slot, updatedAt: nowIso };
+          if (remaining.length > 0) next.taskIds = remaining;
+          else delete next.taskIds;
+          return next;
+        })
+      );
+    },
+    []
+  );
+
   const openTaskModal = useCallback((taskId: string) => {
     setActiveTaskModalId(taskId);
   }, []);
@@ -1183,8 +1461,9 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       sections: allSections,
       labels: allLabels,
       tasks: allTasks,
+      ...(allSlots.length > 0 ? { slots: allSlots } : {}),
     }),
-    [allLabels, allProjects, allSections, allTasks]
+    [allLabels, allProjects, allSections, allSlots, allTasks]
   );
 
   const importTodos = useCallback(
@@ -1195,6 +1474,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
           sections: allSections,
           labels: allLabels,
           tasks: allTasks,
+          slots: allSlots,
         },
         data,
         mode
@@ -1204,6 +1484,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       setAllSections(next.sections);
       setAllLabels(next.labels);
       setAllTasks(next.tasks);
+      setAllSlots(next.slots ?? []);
 
       return {
         projectsCount: data.projects.length,
@@ -1211,7 +1492,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
         labelsCount: data.labels.length,
       };
     },
-    [allLabels, allProjects, allSections, allTasks]
+    [allLabels, allProjects, allSections, allSlots, allTasks]
   );
 
   const importProject = useCallback(
@@ -1251,6 +1532,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       labels,
       tasks,
       activeTasks,
+      slots: allSlots,
       inboxCount,
       todayCount,
       overdueCount,
@@ -1279,9 +1561,18 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       moveTask,
       addComment,
       deleteComment,
+      createSlot,
+      updateSlot,
+      deleteSlot,
+      assignTaskToSlot,
+      unassignTaskFromSlot,
+      removeTaskFromDateSlots,
       quickAddRequest,
       openQuickAdd,
       closeQuickAdd,
+      slotDialogRequest,
+      openSlotDialog,
+      closeSlotDialog,
       activeTaskModalId,
       openTaskModal,
       closeTaskModal,
@@ -1303,6 +1594,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       labels,
       tasks,
       activeTasks,
+      allSlots,
       inboxCount,
       todayCount,
       overdueCount,
@@ -1331,9 +1623,18 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       moveTask,
       addComment,
       deleteComment,
+      createSlot,
+      updateSlot,
+      deleteSlot,
+      assignTaskToSlot,
+      unassignTaskFromSlot,
+      removeTaskFromDateSlots,
       quickAddRequest,
       openQuickAdd,
       closeQuickAdd,
+      slotDialogRequest,
+      openSlotDialog,
+      closeSlotDialog,
       activeTaskModalId,
       openTaskModal,
       closeTaskModal,
