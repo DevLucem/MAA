@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "../../assets/icons";
 import { ItemIcon } from "../ItemIcon";
 import { RichLinkText } from "../RichLinkText";
@@ -43,13 +44,21 @@ export function PropertyCellInput({
   onUpdateProperty,
 }: PropertyCellInputProps) {
   const { getDoc } = useDocs();
-  const [multiOpen, setMultiOpen] = useState(false);
-  const multiRef = useRef<HTMLDivElement>(null);
+  const [multiPopoverPos, setMultiPopoverPos] = useState<{
+    top: number;
+    left: number;
+  } | null>(null);
+  const multiTriggerRef = useRef<HTMLButtonElement>(null);
+  const multiDialogRef = useRef<HTMLDivElement>(null);
 
   const val = getRowPropertyValue(row, db, prop);
   const isDisabled = locked || Boolean(prop.readOnly);
 
-  useDismissible(multiOpen, [multiRef], () => setMultiOpen(false));
+  useDismissible(
+    Boolean(multiPopoverPos),
+    [multiTriggerRef, multiDialogRef],
+    () => setMultiPopoverPos(null)
+  );
 
   if (prop.type === "checkbox") {
     return (
@@ -119,8 +128,27 @@ export function PropertyCellInput({
       onUpdateProperty(row.id, prop.id, next);
     };
 
+    const toggleMultiPopover = (triggerEl: HTMLButtonElement) => {
+      if (multiPopoverPos) {
+        setMultiPopoverPos(null);
+        return;
+      }
+      const rect = triggerEl.getBoundingClientRect();
+      const width = 192;
+      const estimatedHeight = Math.min(212, options.length * 30 + 16);
+      const left = Math.max(
+        8,
+        Math.min(rect.left, window.innerWidth - width - 8)
+      );
+      const fitsBelow = rect.bottom + 4 + estimatedHeight <= window.innerHeight - 8;
+      const top = fitsBelow
+        ? rect.bottom + 4
+        : Math.max(8, rect.top - estimatedHeight - 4);
+      setMultiPopoverPos({ top, left });
+    };
+
     return (
-      <div ref={multiRef} className="relative flex flex-wrap items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
         {selected.length === 0 ? (
           <span className="text-xs text-muted/60">Empty</span>
         ) : (
@@ -142,44 +170,55 @@ export function PropertyCellInput({
 
         {!isDisabled && options.length > 0 && (
           <button
+            ref={multiTriggerRef}
             type="button"
             aria-label={`Edit ${prop.name}`}
-            aria-expanded={multiOpen}
-            onClick={() => setMultiOpen((prev) => !prev)}
+            aria-expanded={Boolean(multiPopoverPos)}
+            onClick={(e) => toggleMultiPopover(e.currentTarget)}
             className="inline-flex size-5 items-center justify-center rounded text-xs text-muted hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
           >
             +
           </button>
         )}
 
-        {multiOpen && (
-          <div
-            role="dialog"
-            aria-label={`Select ${prop.name}`}
-            className="absolute start-0 top-full z-30 mt-1 w-48 rounded-lg border border-border bg-canvas p-1.5 shadow-lg"
-          >
-            <div className="flex max-h-48 flex-col gap-0.5 overflow-y-auto">
-              {options.map((opt) => {
-                const active = selected.includes(opt.name);
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => toggleOption(opt.name)}
-                    className="flex w-full items-center justify-between rounded px-2 py-1 text-start text-xs hover:bg-secondary"
-                  >
-                    <span
-                      className={`inline-flex rounded px-1.5 py-0.5 font-medium ${NOTION_COLOR_PILL_CLASS[opt.color]}`}
+        {multiPopoverPos &&
+          typeof document !== "undefined" &&
+          createPortal(
+            <div
+              ref={multiDialogRef}
+              role="dialog"
+              aria-label={`Select ${prop.name}`}
+              style={{
+                position: "fixed",
+                top: `${multiPopoverPos.top}px`,
+                left: `${multiPopoverPos.left}px`,
+                width: "192px",
+              }}
+              className="z-50 rounded-lg border border-border bg-canvas p-1.5 shadow-xl"
+            >
+              <div className="flex max-h-48 flex-col gap-0.5 overflow-y-auto">
+                {options.map((opt) => {
+                  const active = selected.includes(opt.name);
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => toggleOption(opt.name)}
+                      className="flex w-full items-center justify-between rounded px-2 py-1 text-start text-xs hover:bg-secondary"
                     >
-                      {opt.name}
-                    </span>
-                    {active && <span className="text-primary">✓</span>}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
+                      <span
+                        className={`inline-flex rounded px-1.5 py-0.5 font-medium ${NOTION_COLOR_PILL_CLASS[opt.color]}`}
+                      >
+                        {opt.name}
+                      </span>
+                      {active && <span className="text-primary">✓</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>,
+            document.body
+          )}
       </div>
     );
   }

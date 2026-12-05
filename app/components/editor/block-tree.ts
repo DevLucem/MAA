@@ -2,6 +2,17 @@ import type React from "react";
 import { duplicateBlocksWithFreshIds } from "../../lib/docs-storage";
 import { createId, type DocBlock } from "../../lib/docs-utils";
 
+export function placeCaretAtStart(el: HTMLElement) {
+  el.focus();
+  const selection = window.getSelection();
+  if (!selection) return;
+  const range = document.createRange();
+  range.setStart(el, 0);
+  range.collapse(true);
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
 export function placeCaretAtEnd(el: HTMLElement) {
   el.focus();
   const selection = window.getSelection();
@@ -16,6 +27,77 @@ export function placeCaretAtEnd(el: HTMLElement) {
   }
   selection.removeAllRanges();
   selection.addRange(range);
+}
+
+/** Removes empty inline formatting wrappers while preserving <br> and non-empty nodes. */
+function stripEmptyInlineElements(root: ParentNode) {
+  for (const child of Array.from(root.childNodes)) {
+    if (child.nodeType !== Node.ELEMENT_NODE) continue;
+    const element = child as Element;
+    if (element.tagName === "BR") continue;
+    stripEmptyInlineElements(element);
+    const hasText = (element.textContent ?? "").length > 0;
+    const hasVoidContent = Boolean(element.querySelector("br, img"));
+    if (!hasText && !hasVoidContent) {
+      element.remove();
+    }
+  }
+}
+
+/**
+ * Splits a rich contentEditable block's DOM at the active selection/caret.
+ * Any non-collapsed selection is removed before splitting.
+ * Returns sanitized before/after HTML, or null if the selection is outside `el`.
+ */
+export function splitEditableContentAtCaret(
+  el: HTMLElement,
+  sanitize: (html: string) => string
+): { beforeHtml: string; afterHtml: string } | null {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0) return null;
+
+  const caretRange = selection.getRangeAt(0);
+  if (
+    !el.contains(caretRange.startContainer) ||
+    !el.contains(caretRange.endContainer)
+  ) {
+    return null;
+  }
+
+  const workingRange = caretRange.cloneRange();
+  if (!workingRange.collapsed) {
+    workingRange.deleteContents();
+  }
+
+  const afterRange = document.createRange();
+  afterRange.setStart(workingRange.endContainer, workingRange.endOffset);
+  afterRange.setEnd(el, el.childNodes.length);
+  const afterFragment = afterRange.extractContents();
+
+  stripEmptyInlineElements(el);
+  stripEmptyInlineElements(afterFragment);
+
+  const afterContainer = document.createElement("div");
+  afterContainer.appendChild(afterFragment);
+
+  const normalizeHtml = (rawHtml: string, container: ParentNode): string => {
+    const sanitized = sanitize(rawHtml);
+    if (
+      sanitized === "<br>" ||
+      sanitized === "\n" ||
+      ((container.textContent ?? "").length === 0 &&
+        !container.querySelector("a, img"))
+    ) {
+      return "";
+    }
+    return sanitized;
+  };
+
+  const beforeHtml = normalizeHtml(el.innerHTML, el);
+  const afterHtml = normalizeHtml(afterContainer.innerHTML, afterContainer);
+
+  el.innerHTML = beforeHtml;
+  return { beforeHtml, afterHtml };
 }
 
 /** Returns true when the collapsed caret is at the very beginning of `el`. */
@@ -167,4 +249,104 @@ export function moveBlockInTree(
     copy.splice(toIdx, 0, sourceBlock);
     return copy;
   });
+}
+
+/** Returns leaf blocks in visual document order (recursing into columns). */
+export function flattenSelectableBlocks(blocks: DocBlock[]): DocBlock[] {
+  const out: DocBlock[] = [];
+  for (const block of blocks) {
+    if (block.type === "columns" && Array.isArray(block.columns)) {
+      for (const col of block.columns) {
+        out.push(...flattenSelectableBlocks(col));
+      }
+    } else {
+      out.push(block);
+    }
+  }
+  return out;
+}
+
+/** Removes all blocks whose IDs are in `ids`, keeping at least one paragraph if a list empties. */
+export function removeBlocksByIds(
+  blocks: DocBlock[],
+  ids: ReadonlySet<string>
+): { blocks: DocBlock[]; fallbackFocusId: string | null } {
+  let fallbackFocusId: string | null = null;
+
+  const filterList = (list: DocBlock[], isRoot: boolean): DocBlock[] => {
+    const kept: DocBlock[] = [];
+    for (let i = 0; i < list.length; i += 1) {
+      const block = list[i];
+      if (ids.has(block.id)) {
+        if (!fallbackFocusId && kept.length > 0) {
+          const prev = kept[kept.length - 1];
+          fallbackFocusId =
+            prev.type === "columns" && prev.columns?.[0]?.[0]
+              ? prev.columns[0][0].id
+              : prev.id;
+        }
+        continue;
+      }
+      if (block.type === "columns" && Array.isArray(block.columns)) {
+        const nextCols = block.columns.map((col) => filterList(col, false));
+        kept.push({ ...block, columns: nextCols });
+      } else {
+        kept.push(block);
+      }
+    }
+    if (kept.length === 0) {
+      const fresh: DocBlock = { id: createId(), type: "paragraph", content: "" };
+      if (isRoot || !fallbackFocusId) {
+        fallbackFocusId = fresh.id;
+      }
+      return [fresh];
+    }
+    if (!fallbackFocusId && kept.length > 0) {
+      fallbackFocusId = kept[0].id;
+    }
+    return kept;
+  };
+
+  return { blocks: filterList(blocks, true), fallbackFocusId };
+}
+
+/** Replaces the first block in `ids` with `replacement` and removes the rest. */
+export function replaceBlocksByIds(
+  blocks: DocBlock[],
+  ids: ReadonlySet<string>,
+  replacement: DocBlock[]
+): DocBlock[] {
+  let inserted = false;
+
+  const transformList = (list: DocBlock[]): DocBlock[] => {
+    const out: DocBlock[] = [];
+    for (const block of list) {
+      if (ids.has(block.id)) {
+        if (!inserted) {
+          out.push(...replacement);
+          inserted = true;
+        }
+        continue;
+      }
+      if (block.type === "columns" && Array.isArray(block.columns)) {
+        out.push({
+          ...block,
+          columns: block.columns.map((col) => {
+            const nextCol = transformList(col);
+            return nextCol.length > 0
+              ? nextCol
+              : [{ id: createId(), type: "paragraph", content: "" }];
+          }),
+        });
+      } else {
+        out.push(block);
+      }
+    }
+    return out;
+  };
+
+  const next = transformList(blocks);
+  return next.length > 0
+    ? next
+    : [{ id: createId(), type: "paragraph", content: "" }];
 }

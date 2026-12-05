@@ -21,6 +21,7 @@ import {
   plainDateToEpochDay,
   todayPlainDate,
 } from "../../lib/database-types";
+import { endDocDrag, startDocDrag } from "../../lib/doc-drag-transfer";
 import type { Doc } from "../../lib/docs-utils";
 import { buildDocHref } from "../../lib/entity-urls";
 import { useTodayIsoDate } from "../../lib/use-client-date";
@@ -308,6 +309,16 @@ export function DatabaseTimelineView({
                   >
                     <Link
                       href={buildDocHref(item.doc)}
+                      draggable={!db.locked}
+                      onDragStart={(e) => {
+                        if (db.locked) return;
+                        e.stopPropagation();
+                        startDocDrag(e.dataTransfer, {
+                          docId: item.doc.id,
+                          sourceDatabaseId: db.id,
+                        });
+                      }}
+                      onDragEnd={() => endDocDrag()}
                       className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-xs font-medium text-foreground hover:text-primary"
                     >
                       {item.doc.icon ? (
@@ -396,6 +407,16 @@ export function DatabaseTimelineView({
                     >
                       <Link
                         href={buildDocHref(item.doc)}
+                        draggable={!db.locked}
+                        onDragStart={(e) => {
+                          if (db.locked) return;
+                          e.stopPropagation();
+                          startDocDrag(e.dataTransfer, {
+                            docId: item.doc.id,
+                            sourceDatabaseId: db.id,
+                          });
+                        }}
+                        onDragEnd={() => endDocDrag()}
                         title={`${item.doc.title || "Untitled"} (${item.dateLabel})`}
                         style={{
                           left: `${leftPx}px`,
@@ -436,6 +457,16 @@ export function DatabaseTimelineView({
               <Link
                 key={row.id}
                 href={buildDocHref(row)}
+                draggable={!db.locked}
+                onDragStart={(e) => {
+                  if (db.locked) return;
+                  e.stopPropagation();
+                  startDocDrag(e.dataTransfer, {
+                    docId: row.id,
+                    sourceDatabaseId: db.id,
+                  });
+                }}
+                onDragEnd={() => endDocDrag()}
                 className="inline-flex items-center gap-1 rounded border border-border bg-canvas px-2 py-0.5 text-xs text-foreground hover:border-primary hover:bg-secondary"
               >
                 <ItemIcon

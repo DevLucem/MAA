@@ -15,6 +15,7 @@ import {
   isSafeHref,
   sanitizeInlineHtml,
   type TodoEmbedConfig,
+  type WhiteboardData,
 } from "../../lib/docs-utils";
 import { isInternalAppHref } from "../../lib/inline-links";
 import { parseSyncClipboardToken } from "../../lib/synced-blocks";
@@ -26,7 +27,13 @@ import { InlineDatabaseBlock } from "../InlineDatabaseBlock";
 import { ItemIcon } from "../ItemIcon";
 import { PageItemMenu } from "../PageItemMenu";
 import { InlineTodoEmbedBlock } from "../todos/InlineTodoEmbedBlock";
-import { isCaretAtStart, isImeConfirming } from "./block-tree";
+import { WhiteboardBlock } from "./WhiteboardBlock";
+import { parseBlocksFromClipboard } from "./block-clipboard";
+import {
+  isCaretAtStart,
+  isImeConfirming,
+  splitEditableContentAtCaret,
+} from "./block-tree";
 import {
   BLOCK_PLACEHOLDERS,
   BLOCK_STYLE_MAP,
@@ -40,6 +47,7 @@ export interface EditableBlockProps {
   slashActive: boolean;
   isMenuOpen: boolean;
   isDropTarget: boolean;
+  isSelected?: boolean;
   onRegisterRef: (id: string, el: HTMLElement | null) => void;
   onRegisterHandleRef: (id: string, el: HTMLButtonElement | null) => void;
   onToggleMenu: (id: string) => void;
@@ -54,6 +62,11 @@ export interface EditableBlockProps {
     config: TodoEmbedConfig,
     label?: string
   ) => void;
+  onUpdateWhiteboard?: (
+    id: string,
+    data: WhiteboardData,
+    title?: string
+  ) => void;
   onConvertBlock: (
     id: string,
     type: BlockType,
@@ -63,6 +76,12 @@ export interface EditableBlockProps {
   onIndentBlock: (id: string, delta: 1 | -1) => void;
   onToggleTodo: (id: string) => void;
   onInsertAfter: (id: string, type?: BlockType) => void;
+  onSplitBlock: (
+    id: string,
+    nextType: BlockType,
+    beforeContent: string,
+    afterContent: string
+  ) => void;
   onDeleteBlock: (id: string) => void;
   onMergeWithPrevious: (id: string, currentContent: string) => boolean;
   onNavigateBlock: (id: string, direction: -1 | 1) => void;
@@ -74,6 +93,7 @@ export interface EditableBlockProps {
     blockId: string,
     parsed: ParsedTodoEmbedLink
   ) => boolean;
+  onPasteBlocks?: (blockId: string, blocks: DocBlock[]) => void;
   canDelete: boolean;
   nestedInColumn?: boolean;
 }
@@ -117,6 +137,7 @@ function getHandlePositionClasses(
       desktopOffset = "sm:top-0.5";
       break;
     case "todo-embed":
+    case "whiteboard":
       inlineOffset = "mt-4";
       desktopOffset = "sm:top-4";
       break;
@@ -147,6 +168,7 @@ export function EditableBlock({
   slashActive,
   isMenuOpen,
   isDropTarget,
+  isSelected = false,
   onRegisterRef,
   onRegisterHandleRef,
   onToggleMenu,
@@ -157,10 +179,12 @@ export function EditableBlock({
   onChangeContent,
   onUpdateBookmark,
   onUpdateTodoEmbed,
+  onUpdateWhiteboard,
   onConvertBlock,
   onIndentBlock,
   onToggleTodo,
   onInsertAfter,
+  onSplitBlock,
   onDeleteBlock,
   onMergeWithPrevious,
   onNavigateBlock,
@@ -169,6 +193,7 @@ export function EditableBlock({
   onNavigateInternal,
   onPasteSyncedBlock,
   onPasteTodoEmbed,
+  onPasteBlocks,
   canDelete,
   nestedInColumn = false,
 }: EditableBlockProps) {
@@ -183,16 +208,6 @@ export function EditableBlock({
   );
 
   useEffect(() => {
-    onRegisterRef(block.id, editableRef.current);
-    return () => onRegisterRef(block.id, null);
-  }, [block.id, onRegisterRef]);
-
-  useEffect(() => {
-    onRegisterHandleRef(block.id, handleRef.current);
-    return () => onRegisterHandleRef(block.id, null);
-  }, [block.id, onRegisterHandleRef]);
-
-  useEffect(() => {
     const el = editableRef.current;
     if (!el) return;
     if (document.activeElement === el && syncToken === 0) return;
@@ -205,6 +220,16 @@ export function EditableBlock({
       el.innerHTML = block.content;
     }
   }, [block.content, block.type, syncToken]);
+
+  useEffect(() => {
+    onRegisterRef(block.id, editableRef.current);
+    return () => onRegisterRef(block.id, null);
+  }, [block.id, onRegisterRef]);
+
+  useEffect(() => {
+    onRegisterHandleRef(block.id, handleRef.current);
+    return () => onRegisterHandleRef(block.id, null);
+  }, [block.id, onRegisterHandleRef]);
 
   const handleBeforeInput = (event: React.FormEvent<HTMLDivElement>) => {
     if (block.type === "code") return;
@@ -351,10 +376,11 @@ export function EditableBlock({
       if (!event.shiftKey) {
         shiftEnterRef.current = false;
         event.preventDefault();
-        const isEmpty = (editableRef.current?.textContent ?? "").length === 0;
+        const el = editableRef.current;
+        const isEmpty = (el?.textContent ?? "").length === 0;
         if (isEmpty && block.type !== "paragraph") {
-          if (editableRef.current) {
-            editableRef.current.innerHTML = "";
+          if (el) {
+            el.innerHTML = "";
           }
           onConvertBlock(block.id, "paragraph", "");
           return;
@@ -365,6 +391,13 @@ export function EditableBlock({
           block.type === "todo"
             ? block.type
             : "paragraph";
+        if (el) {
+          const split = splitEditableContentAtCaret(el, sanitizeInlineHtml);
+          if (split) {
+            onSplitBlock(block.id, nextType, split.beforeHtml, split.afterHtml);
+            return;
+          }
+        }
         onInsertAfter(block.id, nextType);
       } else {
         shiftEnterRef.current = true;
@@ -442,6 +475,13 @@ export function EditableBlock({
     if (parsedTodoEmbed && onPasteTodoEmbed?.(block.id, parsedTodoEmbed)) {
       return;
     }
+    if (onPasteBlocks) {
+      const pastedBlocks = parseBlocksFromClipboard(event.clipboardData);
+      if (pastedBlocks && pastedBlocks.length > 0) {
+        onPasteBlocks(block.id, pastedBlocks);
+        return;
+      }
+    }
     const html = event.clipboardData.getData("text/html");
     const safeHtml = html ? sanitizeInlineHtml(html) : "";
     if (safeHtml) {
@@ -495,12 +535,17 @@ export function EditableBlock({
     </button>
   );
 
+  const selectedClass = isSelected
+    ? "rounded-md bg-primary/15 ring-1 ring-primary/30"
+    : "";
+
   if (block.type === "divider") {
     return (
       <div
+        data-block-wrapper-id={block.id}
         onDragOver={(e) => onDragOverBlock(block.id, e)}
         onDrop={(e) => onDropOnBlock(block.id, e)}
-        className={`group relative flex items-center gap-1.5 py-2 ${
+        className={`group relative flex items-center gap-1.5 py-2 ${selectedClass} ${
           isDropTarget ? "border-t-2 border-primary" : ""
         }`}
       >
@@ -529,9 +574,10 @@ export function EditableBlock({
   if (block.type === "database") {
     return (
       <div
+        data-block-wrapper-id={block.id}
         onDragOver={(e) => onDragOverBlock(block.id, e)}
         onDrop={(e) => onDropOnBlock(block.id, e)}
-        className={`group relative my-5 flex items-start gap-1.5 ${
+        className={`group relative my-5 flex items-start gap-1.5 ${selectedClass} ${
           isDropTarget ? "border-t-2 border-primary" : ""
         }`}
       >
@@ -552,9 +598,10 @@ export function EditableBlock({
   if (block.type === "todo-embed") {
     return (
       <div
+        data-block-wrapper-id={block.id}
         onDragOver={(e) => onDragOverBlock(block.id, e)}
         onDrop={(e) => onDropOnBlock(block.id, e)}
-        className={`group relative my-5 flex items-start gap-1.5 ${
+        className={`group relative my-5 flex items-start gap-1.5 ${selectedClass} ${
           isDropTarget ? "border-t-2 border-primary" : ""
         }`}
       >
@@ -565,6 +612,30 @@ export function EditableBlock({
             fallbackLabel={htmlToPlainText(block.content)}
             onUpdateConfig={(cfg, label) =>
               onUpdateTodoEmbed?.(block.id, cfg, label)
+            }
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (block.type === "whiteboard") {
+    return (
+      <div
+        data-block-wrapper-id={block.id}
+        onDragOver={(e) => onDragOverBlock(block.id, e)}
+        onDrop={(e) => onDropOnBlock(block.id, e)}
+        className={`group relative my-5 flex items-start gap-1.5 ${selectedClass} ${
+          isDropTarget ? "border-t-2 border-primary" : ""
+        }`}
+      >
+        {handleButton}
+        <div className="min-w-0 flex-1">
+          <WhiteboardBlock
+            data={block.whiteboard}
+            title={htmlToPlainText(block.content)}
+            onUpdate={(nextData, nextTitle) =>
+              onUpdateWhiteboard?.(block.id, nextData, nextTitle)
             }
           />
         </div>
@@ -591,6 +662,7 @@ export function EditableBlock({
     );
     return (
       <div
+        data-block-wrapper-id={block.id}
         onDragOver={(e) => onDragOverBlock(block.id, e)}
         onDrop={(e) => onDropOnBlock(block.id, e)}
         style={
@@ -598,7 +670,7 @@ export function EditableBlock({
             ? { marginInlineStart: `${pageLinkIndentRem}rem` }
             : undefined
         }
-        className={`group group/peekitem relative flex items-center gap-1.5 py-0.5 ${
+        className={`group group/peekitem relative flex items-center gap-1.5 py-0.5 ${selectedClass} ${
           isDropTarget ? "border-t-2 border-primary" : ""
         }`}
       >
@@ -649,9 +721,10 @@ export function EditableBlock({
     const label = htmlToPlainText(block.content) || safeUrl || "Web bookmark";
     return (
       <div
+        data-block-wrapper-id={block.id}
         onDragOver={(e) => onDragOverBlock(block.id, e)}
         onDrop={(e) => onDropOnBlock(block.id, e)}
-        className={`group relative flex items-start gap-1.5 py-1 ${
+        className={`group relative flex items-start gap-1.5 py-1 ${selectedClass} ${
           isDropTarget ? "border-t-2 border-primary" : ""
         }`}
       >
@@ -724,9 +797,10 @@ export function EditableBlock({
   if (block.type === "callout") {
     return (
       <div
+        data-block-wrapper-id={block.id}
         onDragOver={(e) => onDragOverBlock(block.id, e)}
         onDrop={(e) => onDropOnBlock(block.id, e)}
-        className={`group relative flex items-start gap-1.5 py-0.5 ${
+        className={`group relative flex items-start gap-1.5 py-0.5 ${selectedClass} ${
           isDropTarget ? "border-t-2 border-primary" : ""
         }`}
       >
@@ -777,10 +851,11 @@ export function EditableBlock({
 
   return (
     <div
+      data-block-wrapper-id={block.id}
       onDragOver={(e) => onDragOverBlock(block.id, e)}
       onDrop={(e) => onDropOnBlock(block.id, e)}
       style={indentRem > 0 ? { marginInlineStart: `${indentRem}rem` } : undefined}
-      className={`group relative flex items-start gap-1.5 py-0.5 ${
+      className={`group relative flex items-start gap-1.5 py-0.5 ${selectedClass} ${
         isDropTarget ? "border-t-2 border-primary" : ""
       }`}
     >

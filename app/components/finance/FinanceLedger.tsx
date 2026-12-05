@@ -11,10 +11,12 @@ import { ItemIcon } from "../ItemIcon";
 import { RichLinkText } from "../RichLinkText";
 import { openWorkspaceSearch } from "../WorkspaceSearchDialog";
 import { DuePanel } from "./DuePanel";
+import { FinanceInsightsPanel } from "./FinanceInsightsPanel";
 import { RecurringPanel } from "./RecurringPanel";
 import {
   accountDisplayName,
   type CurrencySummary,
+  describeSchedule,
   type DueOccurrence,
   FINANCE_PERIODS,
   type FinancePeriod,
@@ -149,6 +151,7 @@ export function FinanceLedger({
     from: null,
   });
   const [query, setQuery] = useState("");
+  const [showInsights, setShowInsights] = useState(false);
 
   const periodTransactions = useMemo(
     () =>
@@ -196,13 +199,46 @@ export function FinanceLedger({
     return groups;
   }, [getAccount, periodTransactions, query]);
 
+  const filteredRecurringRules = useMemo(() => {
+    const trimmed = query.trim();
+    if (!trimmed) return recurringRules;
+    const { terms, amountFilters, tagFilters } = parseTransactionQuery(trimmed);
+    return recurringRules.filter((rule) => {
+      const net =
+        rule.kind === "income"
+          ? rule.amount - rule.fee
+          : -(rule.amount + rule.fee);
+      if (!matchesAmountFilters(net, amountFilters)) return false;
+      if (!tagFilters.every((f) => rule.tags.some((tag) => tag.startsWith(f)))) {
+        return false;
+      }
+      if (terms.length === 0) return true;
+      const haystack = [
+        rule.name,
+        rule.note ?? "",
+        rule.currency,
+        rule.kind,
+        describeSchedule(rule),
+        rule.tags.map((tag) => `#${tag}`).join(" "),
+        accountDisplayName(getAccount(rule.accountId)),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return terms.every((term) => haystack.includes(term));
+    });
+  }, [getAccount, query, recurringRules]);
+
   const hasAccounts = accounts.length > 0;
   const customAside = renderAside?.(periodTransactions, period.from);
   const aside =
     customAside || recurringRules.length > 0 ? (
       <>
         {customAside}
-        <RecurringPanel rules={recurringRules} showAccount={showAccount} />
+        <RecurringPanel
+          rules={filteredRecurringRules}
+          showAccount={showAccount}
+          isFiltered={query.trim().length > 0 && recurringRules.length > 0}
+        />
       </>
     ) : null;
 
@@ -231,21 +267,42 @@ export function FinanceLedger({
           ))}
         </div>
 
-        <button
-          type="button"
-          disabled={!hasAccounts}
-          onClick={() =>
-            openTransactionDialog({ mode: "new", accountId: defaultAccountId })
-          }
-          title={hasAccounts ? undefined : "Create an account first"}
-          className="primary inline-flex h-9 items-center gap-1.5 rounded-md px-3 text-sm font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-        >
-          <Icon name="plus" className="size-4" />
-          New transaction
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-label="Toggle insights"
+            aria-pressed={showInsights}
+            title={showInsights ? "Hide insights" : "Show insights"}
+            onClick={() => setShowInsights((prev) => !prev)}
+            className={`inline-flex size-9 items-center justify-center rounded-md border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+              showInsights
+                ? "border-primary/40 bg-primary/10 text-primary"
+                : "border-border bg-surface text-muted hover:bg-secondary hover:text-foreground"
+            }`}
+          >
+            <Icon name="chart" className="size-4" />
+          </button>
+
+          <button
+            type="button"
+            disabled={!hasAccounts}
+            onClick={() =>
+              openTransactionDialog({ mode: "new", accountId: defaultAccountId })
+            }
+            title={hasAccounts ? undefined : "Create an account first"}
+            className="primary inline-flex h-9 items-center gap-1.5 rounded-md px-3 text-sm font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            <Icon name="plus" className="size-4" />
+            New transaction
+          </button>
+        </div>
       </div>
 
       <SummaryCards summaries={summaries} />
+
+      {showInsights && (
+        <FinanceInsightsPanel transactions={periodTransactions} />
+      )}
 
       <DuePanel items={dueOccurrences} showAccount={showAccount} />
 

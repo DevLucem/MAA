@@ -1,6 +1,9 @@
 import type { BlockColor, NotionColor, PropertyValue } from "./database-types";
 import { formatSlugId } from "./entity-urls";
 import { DEFAULT_PAGE_ICONS } from "./icon-utils";
+import type { WhiteboardData } from "./whiteboard-types";
+
+export type { WhiteboardData } from "./whiteboard-types";
 
 export type TodoEmbedRange = "all" | "day" | "week" | "month";
 export type TodoEmbedLayout = "list" | "board";
@@ -29,7 +32,8 @@ export type BlockType =
   | "page-link"
   | "columns"
   | "bookmark"
-  | "todo-embed";
+  | "todo-embed"
+  | "whiteboard";
 
 export interface DocBlock {
   id: string;
@@ -46,6 +50,7 @@ export interface DocBlock {
   url?: string;
   syncGroupId?: string;
   todoEmbed?: TodoEmbedConfig;
+  whiteboard?: WhiteboardData;
 }
 
 export interface Doc {
@@ -417,7 +422,8 @@ export function getDocStats(doc: Doc): DocStats {
       block.type === "divider" ||
       block.type === "database" ||
       block.type === "columns" ||
-      block.type === "todo-embed"
+      block.type === "todo-embed" ||
+      block.type === "whiteboard"
     ) {
       continue;
     }
@@ -525,6 +531,7 @@ export function getWorkspaceInsights(
         case "bookmark":
         case "columns":
         case "todo-embed":
+        case "whiteboard":
           databasesAndEmbeds += 1;
           break;
       }
@@ -617,7 +624,7 @@ function formatTodoEmbedHref(embed: TodoEmbedConfig, label?: string): string {
   return `${base}?section=${encodeURIComponent(secSeg)}`;
 }
 
-function serializeBlocksToMarkdown(blocks: DocBlock[]): string[] {
+export function serializeBlocksToMarkdown(blocks: DocBlock[]): string[] {
   const lines: string[] = [];
   let numbered = 0;
 
@@ -682,6 +689,15 @@ function serializeBlocksToMarkdown(blocks: DocBlock[]): string[] {
         }
         break;
       }
+      case "whiteboard": {
+        const label = text || "Whiteboard";
+        const count = block.whiteboard?.items.length ?? 0;
+        lines.push(
+          `### ${label} (Whiteboard${count > 0 ? ` — ${count} items` : ""})`,
+          ""
+        );
+        break;
+      }
       case "columns":
         if (Array.isArray(block.columns)) {
           for (const col of block.columns) {
@@ -720,6 +736,9 @@ export function blockToText(block: DocBlock): string {
     const label = htmlToPlainText(block.content).trim();
     const href = formatTodoEmbedHref(block.todoEmbed);
     return label ? `${label} (${href})` : href;
+  }
+  if (block.type === "whiteboard") {
+    return htmlToPlainText(block.content).trim() || "Whiteboard";
   }
   if (block.type === "columns" && Array.isArray(block.columns)) {
     return block.columns

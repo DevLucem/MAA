@@ -14,6 +14,15 @@ import {
   type TodoEmbedRange,
 } from "./docs-utils";
 import { sanitizeIconValue } from "./icon-utils";
+import {
+  clampWhiteboardHeight,
+  clampWhiteboardWidth,
+  cloneWhiteboardData,
+  type WhiteboardBackground,
+  type WhiteboardData,
+  type WhiteboardItem,
+  type WhiteboardPoint,
+} from "./whiteboard-types";
 
 export const STORAGE_KEY = "maa-docs-v1";
 export const DATABASES_STORAGE_KEY = "maa-databases-v1";
@@ -35,6 +44,7 @@ const VALID_BLOCK_TYPES = new Set<BlockType>([
   "columns",
   "bookmark",
   "todo-embed",
+  "whiteboard",
 ]);
 
 const VALID_TODO_EMBED_RANGES = new Set<TodoEmbedRange>([
@@ -68,6 +78,197 @@ function normalizeTodoEmbed(raw: unknown): TodoEmbedConfig | undefined {
     cfg.fullWidth = true;
   }
   return cfg;
+}
+
+const VALID_WHITEBOARD_BACKGROUNDS = new Set<WhiteboardBackground>([
+  "dots",
+  "grid",
+  "blank",
+]);
+
+function normalizeWhiteboardItem(raw: unknown): WhiteboardItem | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const id = typeof obj.id === "string" && obj.id ? obj.id : createId();
+  const kind = obj.kind;
+
+  if (kind === "freehand") {
+    if (!Array.isArray(obj.points)) return null;
+    const points: WhiteboardPoint[] = [];
+    for (const pt of obj.points) {
+      if (
+        pt &&
+        typeof pt === "object" &&
+        typeof (pt as { x: unknown }).x === "number" &&
+        Number.isFinite((pt as { x: number }).x) &&
+        typeof (pt as { y: unknown }).y === "number" &&
+        Number.isFinite((pt as { y: number }).y)
+      ) {
+        points.push({
+          x: Math.round((pt as { x: number }).x * 10) / 10,
+          y: Math.round((pt as { y: number }).y * 10) / 10,
+        });
+      }
+    }
+    if (points.length === 0) return null;
+    return {
+      id,
+      kind: "freehand",
+      points,
+      stroke:
+        typeof obj.stroke === "string" && obj.stroke
+          ? obj.stroke
+          : "currentColor",
+      strokeWidth:
+        typeof obj.strokeWidth === "number" &&
+        Number.isFinite(obj.strokeWidth) &&
+        obj.strokeWidth > 0
+          ? Math.min(24, obj.strokeWidth)
+          : 2.5,
+    };
+  }
+
+  if (kind === "rectangle" || kind === "ellipse" || kind === "diamond") {
+    if (
+      typeof obj.x !== "number" ||
+      !Number.isFinite(obj.x) ||
+      typeof obj.y !== "number" ||
+      !Number.isFinite(obj.y) ||
+      typeof obj.width !== "number" ||
+      !Number.isFinite(obj.width) ||
+      typeof obj.height !== "number" ||
+      !Number.isFinite(obj.height)
+    ) {
+      return null;
+    }
+    return {
+      id,
+      kind,
+      x: obj.x,
+      y: obj.y,
+      width: obj.width,
+      height: obj.height,
+      stroke:
+        typeof obj.stroke === "string" && obj.stroke
+          ? obj.stroke
+          : "currentColor",
+      fill:
+        typeof obj.fill === "string" && obj.fill ? obj.fill : "transparent",
+      strokeWidth:
+        typeof obj.strokeWidth === "number" &&
+        Number.isFinite(obj.strokeWidth) &&
+        obj.strokeWidth > 0
+          ? Math.min(24, obj.strokeWidth)
+          : 2,
+    };
+  }
+
+  if (kind === "line" || kind === "arrow") {
+    if (
+      typeof obj.x1 !== "number" ||
+      !Number.isFinite(obj.x1) ||
+      typeof obj.y1 !== "number" ||
+      !Number.isFinite(obj.y1) ||
+      typeof obj.x2 !== "number" ||
+      !Number.isFinite(obj.x2) ||
+      typeof obj.y2 !== "number" ||
+      !Number.isFinite(obj.y2)
+    ) {
+      return null;
+    }
+    return {
+      id,
+      kind,
+      x1: obj.x1,
+      y1: obj.y1,
+      x2: obj.x2,
+      y2: obj.y2,
+      stroke:
+        typeof obj.stroke === "string" && obj.stroke
+          ? obj.stroke
+          : "currentColor",
+      strokeWidth:
+        typeof obj.strokeWidth === "number" &&
+        Number.isFinite(obj.strokeWidth) &&
+        obj.strokeWidth > 0
+          ? Math.min(24, obj.strokeWidth)
+          : 2,
+    };
+  }
+
+  if (kind === "text") {
+    if (
+      typeof obj.x !== "number" ||
+      !Number.isFinite(obj.x) ||
+      typeof obj.y !== "number" ||
+      !Number.isFinite(obj.y) ||
+      typeof obj.text !== "string"
+    ) {
+      return null;
+    }
+    return {
+      id,
+      kind: "text",
+      x: obj.x,
+      y: obj.y,
+      text: obj.text,
+      color:
+        typeof obj.color === "string" && obj.color
+          ? obj.color
+          : "currentColor",
+      fontSize:
+        typeof obj.fontSize === "number" &&
+        Number.isFinite(obj.fontSize) &&
+        obj.fontSize >= 10
+          ? Math.min(72, Math.round(obj.fontSize))
+          : 16,
+    };
+  }
+
+  return null;
+}
+
+function normalizeWhiteboard(raw: unknown): WhiteboardData {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { items: [] };
+  }
+  const obj = raw as Record<string, unknown>;
+  const items = Array.isArray(obj.items)
+    ? obj.items
+        .map(normalizeWhiteboardItem)
+        .filter((item): item is WhiteboardItem => item !== null)
+    : [];
+
+  const data: WhiteboardData = { items };
+  if (typeof obj.width === "number" && Number.isFinite(obj.width)) {
+    data.width = clampWhiteboardWidth(obj.width);
+  }
+  if (typeof obj.height === "number" && Number.isFinite(obj.height)) {
+    data.height = clampWhiteboardHeight(obj.height);
+  }
+  if (obj.fullWidth === true) {
+    data.fullWidth = true;
+  }
+  if (
+    VALID_WHITEBOARD_BACKGROUNDS.has(obj.background as WhiteboardBackground)
+  ) {
+    data.background = obj.background as WhiteboardBackground;
+  }
+  if (typeof obj.panX === "number" && Number.isFinite(obj.panX)) {
+    data.panX = Math.round(obj.panX * 10) / 10;
+  }
+  if (typeof obj.panY === "number" && Number.isFinite(obj.panY)) {
+    data.panY = Math.round(obj.panY * 10) / 10;
+  }
+  if (
+    typeof obj.zoom === "number" &&
+    Number.isFinite(obj.zoom) &&
+    obj.zoom >= 0.25 &&
+    obj.zoom <= 3
+  ) {
+    data.zoom = Math.round(obj.zoom * 100) / 100;
+  }
+  return data;
 }
 
 export interface NormalizeDocOptions {
@@ -135,6 +336,9 @@ export function normalizeBlock(
     if (todoEmbed) {
       normalized.todoEmbed = todoEmbed;
     }
+  }
+  if (type === "whiteboard") {
+    normalized.whiteboard = normalizeWhiteboard(b.whiteboard);
   }
   if (type === "columns" && Array.isArray(b.columns)) {
     normalized.columns = b.columns.map((col) =>
@@ -795,6 +999,9 @@ export function duplicateBlocksWithFreshIds(blocks: DocBlock[]): DocBlock[] {
       ...block,
       id: createId(),
       ...(block.todoEmbed ? { todoEmbed: { ...block.todoEmbed } } : {}),
+      ...(block.whiteboard
+        ? { whiteboard: cloneWhiteboardData(block.whiteboard) }
+        : {}),
     };
     delete nextBlock.syncGroupId;
     if (block.columns) {

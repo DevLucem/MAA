@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import boardSvg from "./board.svg";
 import botSvg from "./bot.svg";
 import calendarSvg from "./calendar.svg";
+import chartSvg from "./chart.svg";
 import checkCircleSvg from "./check-circle.svg";
 import chevronRightSvg from "./chevron-right.svg";
 import chevronsRightSvg from "./chevrons-right.svg";
@@ -63,6 +64,7 @@ const ICONS = {
   board: assetUrl(boardSvg),
   bot: assetUrl(botSvg),
   calendar: assetUrl(calendarSvg),
+  chart: assetUrl(chartSvg),
   "check-circle": assetUrl(checkCircleSvg),
   "chevron-right": assetUrl(chevronRightSvg),
   "chevrons-right": assetUrl(chevronsRightSvg),

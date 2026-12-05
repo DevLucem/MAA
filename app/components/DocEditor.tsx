@@ -12,6 +12,13 @@ import {
 } from "react";
 import { Icon } from "../assets/icons";
 import type { BlockColor, DatabaseViewType } from "../lib/database-types";
+import {
+  endDocDrag,
+  getActiveDocDrag,
+  readDocDragFromEvent,
+  startDocDrag,
+} from "../lib/doc-drag-transfer";
+import { playSound } from "../lib/sound-effects";
 import { useDocs } from "../lib/docs-store";
 import {
   type BlockType,
@@ -20,8 +27,11 @@ import {
   type DocBlock,
   htmlToPlainText,
   resolveCoverBackground,
+  sanitizeInlineHtml,
   type TodoEmbedConfig,
+  type WhiteboardData,
 } from "../lib/docs-utils";
+import { createDefaultWhiteboardData } from "../lib/whiteboard-types";
 import {
   findBlockInTree,
   findBlockSyncTemplate,
@@ -51,14 +61,23 @@ import { CoverPickerPopover, PageCoverBanner } from "./editor/PageCoverHeader";
 import { SlashCommandMenu } from "./editor/SlashCommandMenu";
 import { SyncedBlockWrapper } from "./editor/SyncedBlockWrapper";
 import {
+  MAA_BLOCKS_MIME,
+  parseBlocksFromClipboard,
+  serializeBlocksToClipboard,
+} from "./editor/block-clipboard";
+import {
   cloneBlockWithFreshIds,
   findBlockParentList,
+  flattenSelectableBlocks,
   isImeConfirming,
   mapBlocksTree,
   moveBlockInTree,
   mutateBlockListTree,
   placeCaretAtEnd,
+  placeCaretAtStart,
   placeCaretAtTextOffset,
+  removeBlocksByIds,
+  replaceBlocksByIds,
 } from "./editor/block-tree";
 import { SLASH_COMMANDS } from "./editor/editor-constants";
 
@@ -84,6 +103,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
     createDatabase,
     duplicateDoc,
     updateDoc,
+    moveDocOutOfDatabase,
     restoreDocs,
     hydrated,
     syncedClipboardId,
@@ -105,9 +125,19 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
   const changeCoverBtnRef = useRef<HTMLButtonElement>(null);
   const coverPickerRef = useRef<HTMLDivElement>(null);
   const blockMenuRef = useRef<HTMLDivElement>(null);
+  const blockListRef = useRef<HTMLDivElement>(null);
   const blockRefs = useRef<Map<string, HTMLElement>>(new Map());
   const handleRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const pendingFocusIdRef = useRef<string | null>(null);
+  const pendingFocusPositionRef = useRef<"start" | "end">("end");
+  const selectionAnchorIdRef = useRef<string | null>(null);
+  const dragSelectRef = useRef<{
+    anchorId: string;
+    startedOutsideEditable: boolean;
+    startX: number;
+    startY: number;
+    active: boolean;
+  } | null>(null);
 
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
@@ -117,6 +147,9 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
   } | null>(null);
   const [draggedBlockId, setDraggedBlockId] = useState<string | null>(null);
   const [dragOverBlockId, setDragOverBlockId] = useState<string | null>(null);
+  const [isBottomDropTarget, setIsBottomDropTarget] = useState(false);
+  const [selectedBlockIds, setSelectedBlockIds] = useState<string[]>([]);
+  const [isDragSelecting, setIsDragSelecting] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const [syncTokens, setSyncTokens] = useState<Record<string, number>>({});
   const [linkPickerAnchorBlockId, setLinkPickerAnchorBlockId] = useState<
@@ -277,8 +310,14 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
     if (el) {
       blockRefs.current.set(blockId, el);
       if (pendingFocusIdRef.current === blockId) {
+        const position = pendingFocusPositionRef.current;
         pendingFocusIdRef.current = null;
-        placeCaretAtEnd(el);
+        pendingFocusPositionRef.current = "end";
+        if (position === "start") {
+          placeCaretAtStart(el);
+        } else {
+          placeCaretAtEnd(el);
+        }
       }
     } else {
       blockRefs.current.delete(blockId);
@@ -338,6 +377,390 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
         opt.keywords.toLowerCase().includes(q)
     );
   }, [availableSlashOptions, slashState]);
+
+  const orderedSelectableBlocks = useMemo(
+    () => (doc ? flattenSelectableBlocks(doc.blocks) : []),
+    [doc]
+  );
+
+  const selectedBlockIdSet = useMemo(() => {
+    const validIds = new Set(orderedSelectableBlocks.map((b) => b.id));
+    return new Set(selectedBlockIds.filter((bid) => validIds.has(bid)));
+  }, [orderedSelectableBlocks, selectedBlockIds]);
+
+  const getBlockRangeIds = useCallback(
+    (fromId: string, toId: string): string[] => {
+      const ids = orderedSelectableBlocks.map((b) => b.id);
+      const a = ids.indexOf(fromId);
+      const b = ids.indexOf(toId);
+      if (a === -1 || b === -1) return [];
+      const start = Math.min(a, b);
+      const end = Math.max(a, b);
+      return ids.slice(start, end + 1);
+    },
+    [orderedSelectableBlocks]
+  );
+
+  const findBlockIdAtPoint = useCallback(
+    (target: EventTarget | null, clientY: number): string | null => {
+      if (target instanceof HTMLElement) {
+        const direct = target.closest<HTMLElement>("[data-block-wrapper-id]");
+        if (
+          direct?.dataset.blockWrapperId &&
+          blockListRef.current?.contains(direct)
+        ) {
+          return direct.dataset.blockWrapperId;
+        }
+      }
+      const container = blockListRef.current;
+      if (!container) return null;
+      const wrappers = Array.from(
+        container.querySelectorAll<HTMLElement>("[data-block-wrapper-id]")
+      );
+      if (wrappers.length === 0) return null;
+      let closestId: string | null = null;
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (const el of wrappers) {
+        const rect = el.getBoundingClientRect();
+        if (clientY >= rect.top && clientY <= rect.bottom) {
+          return el.dataset.blockWrapperId ?? null;
+        }
+        const dist = Math.min(
+          Math.abs(clientY - rect.top),
+          Math.abs(clientY - rect.bottom)
+        );
+        if (dist < bestDist) {
+          bestDist = dist;
+          closestId = el.dataset.blockWrapperId ?? null;
+        }
+      }
+      return closestId;
+    },
+    []
+  );
+
+  const handleBlockListPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target?.closest(
+          'button, input, textarea, select, a, [draggable="true"], [role="menu"], [role="dialog"], [data-whiteboard-surface="true"]'
+        )
+      ) {
+        return;
+      }
+
+      const clickedBlockId = findBlockIdAtPoint(target, event.clientY);
+      if (!clickedBlockId) {
+        if (selectedBlockIds.length > 0) setSelectedBlockIds([]);
+        return;
+      }
+
+      if (event.shiftKey) {
+        const activeBlockId =
+          document.activeElement instanceof HTMLElement &&
+          blockListRef.current?.contains(document.activeElement)
+            ? document.activeElement.dataset.blockId ?? null
+            : null;
+        const anchorId = selectionAnchorIdRef.current ?? activeBlockId;
+        if (anchorId && anchorId !== clickedBlockId) {
+          event.preventDefault();
+          window.getSelection()?.removeAllRanges();
+          if (
+            document.activeElement instanceof HTMLElement &&
+            document.activeElement.isContentEditable
+          ) {
+            document.activeElement.blur();
+          }
+          setSelectedBlockIds(getBlockRangeIds(anchorId, clickedBlockId));
+          return;
+        }
+      }
+
+      if (selectedBlockIds.length > 0) {
+        setSelectedBlockIds([]);
+      }
+      selectionAnchorIdRef.current = clickedBlockId;
+      const startedOutsideEditable = !target?.closest('[contenteditable="true"]');
+      dragSelectRef.current = {
+        anchorId: clickedBlockId,
+        startedOutsideEditable,
+        startX: event.clientX,
+        startY: event.clientY,
+        active: false,
+      };
+    },
+    [findBlockIdAtPoint, getBlockRangeIds, selectedBlockIds.length]
+  );
+
+  useEffect(() => {
+    const onPointerMove = (event: PointerEvent) => {
+      const drag = dragSelectRef.current;
+      if (!drag) return;
+      const currentId = findBlockIdAtPoint(event.target, event.clientY);
+      if (!currentId) return;
+
+      const movedEnough =
+        Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 6;
+      const crossedBlock = currentId !== drag.anchorId;
+
+      if (!drag.active) {
+        if (!crossedBlock && !(drag.startedOutsideEditable && movedEnough)) {
+          return;
+        }
+        drag.active = true;
+        setIsDragSelecting(true);
+        window.getSelection()?.removeAllRanges();
+        if (
+          document.activeElement instanceof HTMLElement &&
+          document.activeElement.isContentEditable
+        ) {
+          document.activeElement.blur();
+        }
+      }
+
+      const rangeIds = getBlockRangeIds(drag.anchorId, currentId);
+      if (rangeIds.length > 0) {
+        setSelectedBlockIds(rangeIds);
+      }
+    };
+
+    const endDrag = () => {
+      if (!dragSelectRef.current) return;
+      const wasActive = dragSelectRef.current.active;
+      dragSelectRef.current = null;
+      if (wasActive) {
+        setIsDragSelecting(false);
+      }
+    };
+
+    const onDocumentPointerDown = (event: PointerEvent) => {
+      if (selectedBlockIdSet.size === 0) return;
+      const target = event.target as Node | null;
+      if (blockListRef.current && target && !blockListRef.current.contains(target)) {
+        setSelectedBlockIds([]);
+      }
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", endDrag);
+    window.addEventListener("pointercancel", endDrag);
+    document.addEventListener("pointerdown", onDocumentPointerDown);
+    return () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", endDrag);
+      window.removeEventListener("pointercancel", endDrag);
+      document.removeEventListener("pointerdown", onDocumentPointerDown);
+    };
+  }, [findBlockIdAtPoint, getBlockRangeIds, selectedBlockIdSet.size]);
+
+  useEffect(() => {
+    if (!doc) return;
+
+    const getSelectedBlocks = () =>
+      orderedSelectableBlocks.filter((b) => selectedBlockIdSet.has(b.id));
+
+    const onCopy = (event: ClipboardEvent) => {
+      if (selectedBlockIdSet.size === 0 || !event.clipboardData) return;
+      const selected = getSelectedBlocks();
+      if (selected.length === 0) return;
+      event.preventDefault();
+      const { customJson, html, plainText } =
+        serializeBlocksToClipboard(selected);
+      event.clipboardData.setData(MAA_BLOCKS_MIME, customJson);
+      event.clipboardData.setData("text/html", html);
+      event.clipboardData.setData("text/plain", plainText);
+      playSound("copy");
+      announce(
+        `Copied ${selected.length} ${selected.length === 1 ? "block" : "blocks"}`
+      );
+    };
+
+    const onCut = (event: ClipboardEvent) => {
+      if (selectedBlockIdSet.size === 0 || !event.clipboardData) return;
+      const selected = getSelectedBlocks();
+      if (selected.length === 0) return;
+      event.preventDefault();
+      const { customJson, html, plainText } =
+        serializeBlocksToClipboard(selected);
+      event.clipboardData.setData(MAA_BLOCKS_MIME, customJson);
+      event.clipboardData.setData("text/html", html);
+      event.clipboardData.setData("text/plain", plainText);
+      const { blocks: nextBlocks, fallbackFocusId } = removeBlocksByIds(
+        doc.blocks,
+        selectedBlockIdSet
+      );
+      setSelectedBlockIds([]);
+      if (fallbackFocusId) {
+        pendingFocusPositionRef.current = "end";
+        pendingFocusIdRef.current = fallbackFocusId;
+      }
+      updateDoc(doc.id, { blocks: nextBlocks });
+      announce(
+        `Cut ${selected.length} ${selected.length === 1 ? "block" : "blocks"}`
+      );
+    };
+
+    const onPaste = (event: ClipboardEvent) => {
+      if (selectedBlockIdSet.size === 0 || !event.clipboardData) return;
+      let pastedBlocks = parseBlocksFromClipboard(event.clipboardData);
+      if (!pastedBlocks || pastedBlocks.length === 0) {
+        const html = event.clipboardData.getData("text/html");
+        const plain = event.clipboardData.getData("text/plain");
+        const safeHtml = html ? sanitizeInlineHtml(html) : "";
+        const content =
+          safeHtml ||
+          plain
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;");
+        if (!content) return;
+        pastedBlocks = [{ id: createId(), type: "paragraph", content }];
+      }
+      event.preventDefault();
+      const nextBlocks = replaceBlocksByIds(
+        doc.blocks,
+        selectedBlockIdSet,
+        pastedBlocks
+      );
+      setSelectedBlockIds([]);
+      const lastEditable = [...pastedBlocks]
+        .reverse()
+        .find(
+          (b) =>
+            b.type !== "divider" &&
+            b.type !== "database" &&
+            b.type !== "todo-embed" &&
+            b.type !== "whiteboard" &&
+            b.type !== "page-link" &&
+            b.type !== "bookmark" &&
+            b.type !== "columns"
+        );
+      if (lastEditable) {
+        pendingFocusPositionRef.current = "end";
+        pendingFocusIdRef.current = lastEditable.id;
+      }
+      updateDoc(doc.id, { blocks: nextBlocks });
+      announce(
+        `Pasted ${pastedBlocks.length} ${pastedBlocks.length === 1 ? "block" : "blocks"}`
+      );
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const inFormControl = Boolean(
+        target?.closest("input, textarea, select")
+      );
+      if (inFormControl) return;
+
+      const isMod = event.metaKey || event.ctrlKey;
+      if (isMod && event.key.toLowerCase() === "a") {
+        const activeEl = document.activeElement as HTMLElement | null;
+        const activeInBlockList = Boolean(
+          activeEl && blockListRef.current?.contains(activeEl)
+        );
+        if (!activeInBlockList && selectedBlockIdSet.size === 0) return;
+
+        if (activeInBlockList && activeEl?.isContentEditable) {
+          const textLen = (activeEl.textContent ?? "").length;
+          const sel = window.getSelection();
+          const selectedLen = sel?.toString().length ?? 0;
+          if (textLen > 0 && selectedLen < textLen) {
+            return;
+          }
+        }
+
+        event.preventDefault();
+        window.getSelection()?.removeAllRanges();
+        if (activeEl?.isContentEditable) {
+          activeEl.blur();
+        }
+        setSelectedBlockIds(orderedSelectableBlocks.map((b) => b.id));
+        return;
+      }
+
+      if (selectedBlockIdSet.size === 0) return;
+
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setSelectedBlockIds([]);
+        return;
+      }
+
+      if (event.key === "Backspace" || event.key === "Delete") {
+        event.preventDefault();
+        const { blocks: nextBlocks, fallbackFocusId } = removeBlocksByIds(
+          doc.blocks,
+          selectedBlockIdSet
+        );
+        setSelectedBlockIds([]);
+        if (fallbackFocusId) {
+          pendingFocusPositionRef.current = "end";
+          pendingFocusIdRef.current = fallbackFocusId;
+        }
+        updateDoc(doc.id, { blocks: nextBlocks });
+      }
+    };
+
+    document.addEventListener("copy", onCopy);
+    document.addEventListener("cut", onCut);
+    document.addEventListener("paste", onPaste);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("copy", onCopy);
+      document.removeEventListener("cut", onCut);
+      document.removeEventListener("paste", onPaste);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [announce, doc, orderedSelectableBlocks, selectedBlockIdSet, updateDoc]);
+
+  const handlePasteBlocks = useCallback(
+    (anchorBlockId: string, pastedBlocks: DocBlock[]) => {
+      if (!doc || pastedBlocks.length === 0) return;
+      const nextBlocks = mutateBlockListTree(
+        doc.blocks,
+        anchorBlockId,
+        (list, idx) => {
+          const anchor = list[idx];
+          const replaceHere =
+            anchor.type === "paragraph" &&
+            !htmlToPlainText(anchor.content).trim() &&
+            !anchor.syncGroupId;
+          const copy = [...list];
+          if (replaceHere) {
+            copy.splice(idx, 1, ...pastedBlocks);
+          } else {
+            copy.splice(idx + 1, 0, ...pastedBlocks);
+          }
+          return copy;
+        }
+      );
+      const lastEditable = [...pastedBlocks]
+        .reverse()
+        .find(
+          (b) =>
+            b.type !== "divider" &&
+            b.type !== "database" &&
+            b.type !== "todo-embed" &&
+            b.type !== "whiteboard" &&
+            b.type !== "page-link" &&
+            b.type !== "bookmark" &&
+            b.type !== "columns"
+        );
+      if (lastEditable) {
+        pendingFocusPositionRef.current = "end";
+        pendingFocusIdRef.current = lastEditable.id;
+      }
+      updateDoc(doc.id, { blocks: nextBlocks });
+      setSlashState(null);
+      setBlockMenu(null);
+      announce(
+        `Pasted ${pastedBlocks.length} ${pastedBlocks.length === 1 ? "block" : "blocks"}`
+      );
+    },
+    [announce, doc, updateDoc]
+  );
 
   const numberedIndices = useMemo(() => {
     const map = new Map<string, number>();
@@ -400,6 +823,24 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
                 ...b,
                 todoEmbed,
                 ...(label !== undefined ? { content: label } : {}),
+              }
+            : b
+        ),
+      });
+    },
+    [doc, updateDoc]
+  );
+
+  const handleUpdateWhiteboard = useCallback(
+    (blockId: string, whiteboard: WhiteboardData, title?: string) => {
+      if (!doc) return;
+      updateDoc(doc.id, {
+        blocks: mapBlocksTree(doc.blocks, (b) =>
+          b.id === blockId
+            ? {
+                ...b,
+                whiteboard,
+                ...(title !== undefined ? { content: title } : {}),
               }
             : b
         ),
@@ -601,6 +1042,24 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
         return;
       }
 
+      if (type === "whiteboard") {
+        const updatedBlocks = mapBlocksTree(doc.blocks, (b) =>
+          b.id === blockId
+            ? {
+                id: b.id,
+                type: "whiteboard",
+                content: "",
+                whiteboard: createDefaultWhiteboardData(),
+                ...(b.syncGroupId ? { syncGroupId: b.syncGroupId } : {}),
+              }
+            : b
+        );
+        updateDoc(doc.id, { blocks: updatedBlocks });
+        setSlashState(null);
+        setBlockMenu(null);
+        return;
+      }
+
       let focusTargetId = blockId;
       const updatedBlocks = mutateBlockListTree(
         doc.blocks,
@@ -713,6 +1172,45 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
     [handleInsertRelative]
   );
 
+  const handleSplitBlock = useCallback(
+    (
+      blockId: string,
+      nextType: BlockType,
+      beforeContent: string,
+      afterContent: string
+    ) => {
+      if (!doc) return;
+      const currentBlock = findBlockInTree(doc.blocks, blockId);
+      const newBlock: DocBlock = {
+        id: createId(),
+        type: nextType,
+        content: afterContent,
+        ...(nextType === "todo" ? { checked: false } : {}),
+        ...(currentBlock &&
+        currentBlock.indent &&
+        nextType === currentBlock.type
+          ? { indent: currentBlock.indent }
+          : {}),
+      };
+      const nextBlocks = mutateBlockListTree(
+        doc.blocks,
+        blockId,
+        (list, idx) => {
+          const copy = [...list];
+          copy[idx] = { ...copy[idx], content: beforeContent };
+          copy.splice(idx + 1, 0, newBlock);
+          return copy;
+        }
+      );
+      pendingFocusPositionRef.current = "start";
+      pendingFocusIdRef.current = newBlock.id;
+      updateDoc(doc.id, { blocks: nextBlocks });
+      setSlashState(null);
+      setBlockMenu(null);
+    },
+    [doc, updateDoc]
+  );
+
   const handleDuplicateBlock = useCallback(
     (blockId: string) => {
       if (!doc) return;
@@ -786,6 +1284,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
           created.type !== "divider" &&
           created.type !== "database" &&
           created.type !== "todo-embed" &&
+          created.type !== "whiteboard" &&
           created.type !== "columns"
         ) {
           pendingFocusIdRef.current = created.id;
@@ -894,6 +1393,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
         "columns",
         "bookmark",
         "todo-embed",
+        "whiteboard",
       ]);
       if (NON_TEXT_TYPES.has(prevBlock.type)) {
         return false;
@@ -1026,6 +1526,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
           candidate.type !== "divider" &&
           candidate.type !== "database" &&
           candidate.type !== "todo-embed" &&
+          candidate.type !== "whiteboard" &&
           candidate.type !== "columns"
         ) {
           focusBlock(candidate.id);
@@ -1064,24 +1565,52 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
       setDraggedBlockId(blockId);
       event.dataTransfer.effectAllowed = "move";
       event.dataTransfer.setData("text/plain", blockId);
+      const draggedBlock = doc ? findBlockInTree(doc.blocks, blockId) : null;
+      if (draggedBlock?.type === "page-link" && draggedBlock.linkedDocId) {
+        startDocDrag(event.dataTransfer, {
+          docId: draggedBlock.linkedDocId,
+          sourceBlockId: blockId,
+        });
+      }
     },
-    []
+    [doc]
   );
 
   const handleDragOverBlock = useCallback(
     (blockId: string, event: React.DragEvent) => {
-      if (!draggedBlockId || draggedBlockId === blockId) return;
+      const activeDocDrag = getActiveDocDrag();
+      const isExternalDbRow = Boolean(activeDocDrag?.sourceDatabaseId);
+      if (!isExternalDbRow && (!draggedBlockId || draggedBlockId === blockId)) {
+        return;
+      }
       event.preventDefault();
       event.dataTransfer.dropEffect = "move";
       setDragOverBlockId(blockId);
+      if (isBottomDropTarget) setIsBottomDropTarget(false);
     },
-    [draggedBlockId]
+    [draggedBlockId, isBottomDropTarget]
   );
 
   const handleDropOnBlock = useCallback(
     (targetBlockId: string, event: React.DragEvent) => {
       event.preventDefault();
+      const docDrag = readDocDragFromEvent(event.dataTransfer);
+      if (doc && docDrag?.sourceDatabaseId) {
+        const moved = moveDocOutOfDatabase(docDrag.docId, doc.id, {
+          anchorBlockId: targetBlockId,
+          position: "before",
+        });
+        endDocDrag();
+        setDraggedBlockId(null);
+        setDragOverBlockId(null);
+        setIsBottomDropTarget(false);
+        if (moved) {
+          announce("Moved page out of database");
+        }
+        return;
+      }
       if (!doc || !draggedBlockId || draggedBlockId === targetBlockId) {
+        endDocDrag();
         setDraggedBlockId(null);
         setDragOverBlockId(null);
         return;
@@ -1093,16 +1622,31 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
       );
       if (nextBlocks !== doc.blocks) {
         updateDoc(doc.id, { blocks: nextBlocks });
+        playSound("drop");
       }
+      endDocDrag();
       setDraggedBlockId(null);
       setDragOverBlockId(null);
     },
-    [doc, draggedBlockId, updateDoc]
+    [announce, doc, draggedBlockId, moveDocOutOfDatabase, updateDoc]
   );
 
   const handleDragEndBlock = useCallback(() => {
+    endDocDrag();
     setDraggedBlockId(null);
     setDragOverBlockId(null);
+    setIsBottomDropTarget(false);
+  }, []);
+
+  useEffect(() => {
+    const onGlobalDragEnd = () => {
+      endDocDrag();
+      setDraggedBlockId(null);
+      setDragOverBlockId(null);
+      setIsBottomDropTarget(false);
+    };
+    window.addEventListener("dragend", onGlobalDragEnd);
+    return () => window.removeEventListener("dragend", onGlobalDragEnd);
   }, []);
 
   const handleSlashQuery = useCallback(
@@ -1263,7 +1807,11 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
     const isFullWidthEmbed =
       (block.type === "database" &&
         Boolean(block.databaseId && getDatabase(block.databaseId)?.fullWidth)) ||
-      (block.type === "todo-embed" && Boolean(block.todoEmbed?.fullWidth));
+      (block.type === "todo-embed" && Boolean(block.todoEmbed?.fullWidth)) ||
+      (block.type === "whiteboard" &&
+        (Boolean(block.whiteboard?.fullWidth) ||
+          (block.whiteboard?.width !== undefined &&
+            block.whiteboard.width > 896)));
     const syncOccurrenceCount = block.syncGroupId
       ? findSyncGroupOccurrences(docs, block.syncGroupId).length
       : 0;
@@ -1277,6 +1825,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
         slashActive={isSlashOwner}
         isMenuOpen={isMenuOwner}
         isDropTarget={dragOverBlockId === block.id}
+        isSelected={selectedBlockIdSet.has(block.id)}
         onRegisterRef={registerRef}
         onRegisterHandleRef={registerHandleRef}
         onToggleMenu={handleToggleMenu}
@@ -1287,6 +1836,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
         onChangeContent={handleChangeContent}
         onUpdateBookmark={handleUpdateBookmark}
         onUpdateTodoEmbed={handleUpdateTodoEmbed}
+        onUpdateWhiteboard={handleUpdateWhiteboard}
         onConvertBlock={(targetId, type, content, startNumber) =>
           handleExecuteSlashOrConvert(
             targetId,
@@ -1300,6 +1850,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
         onIndentBlock={handleIndentBlock}
         onToggleTodo={handleToggleTodo}
         onInsertAfter={handleInsertAfter}
+        onSplitBlock={handleSplitBlock}
         onDeleteBlock={(targetId) => handleDeleteBlock(targetId, false)}
         onMergeWithPrevious={handleMergeWithPrevious}
         onNavigateBlock={handleNavigateBlock}
@@ -1325,6 +1876,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
           handlePasteSynced(anchorId, syncId, "replace-if-empty")
         }
         onPasteTodoEmbed={handlePasteTodoEmbed}
+        onPasteBlocks={handlePasteBlocks}
         canDelete={siblingCount > 1}
         nestedInColumn={nestedInColumn}
       />
@@ -1522,6 +2074,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
                     b.type !== "divider" &&
                     b.type !== "database" &&
                     b.type !== "todo-embed" &&
+                    b.type !== "whiteboard" &&
                     b.type !== "columns"
                 );
                 if (firstEditable) {
@@ -1538,7 +2091,11 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
         </div>
 
         {/* Block List */}
-        <div className="space-y-1">
+        <div
+          ref={blockListRef}
+          onPointerDown={handleBlockListPointerDown}
+          className={`space-y-1 ${isDragSelecting ? "select-none" : ""}`}
+        >
           {doc.blocks.map((block, index) => {
             if (block.type === "columns" && Array.isArray(block.columns)) {
               const colCount = block.columns.length;
@@ -1669,7 +2226,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
           })}
         </div>
 
-        {/* Notion-style bottom click area to append/focus a trailing block */}
+        {/* Notion-style bottom click area to append/focus a trailing block (also accepts dropped database rows) */}
         <div
           onClick={() => {
             const last = doc.blocks[doc.blocks.length - 1];
@@ -1679,8 +2236,39 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
               handleInsertAfter(last.id, "paragraph");
             }
           }}
-          className={`min-h-40 cursor-text ${getProseWidthClass(doc.fullWidth)}`}
-        />
+          onDragOver={(e) => {
+            const activeDocDrag = getActiveDocDrag();
+            if (!activeDocDrag?.sourceDatabaseId) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "move";
+            setDragOverBlockId(null);
+            if (!isBottomDropTarget) setIsBottomDropTarget(true);
+          }}
+          onDragLeave={() => {
+            if (isBottomDropTarget) setIsBottomDropTarget(false);
+          }}
+          onDrop={(e) => {
+            const docDrag = readDocDragFromEvent(e.dataTransfer);
+            if (!docDrag?.sourceDatabaseId) return;
+            e.preventDefault();
+            const moved = moveDocOutOfDatabase(docDrag.docId, doc.id);
+            endDocDrag();
+            setIsBottomDropTarget(false);
+            setDragOverBlockId(null);
+            if (moved) {
+              announce("Moved page out of database");
+            }
+          }}
+          className={`min-h-40 cursor-text ${getProseWidthClass(doc.fullWidth)} ${
+            isBottomDropTarget ? "border-t-2 border-primary pt-2" : ""
+          }`}
+        >
+          {isBottomDropTarget && (
+            <div className="pointer-events-none text-xs font-medium text-primary">
+              Drop here to move page out of database
+            </div>
+          )}
+        </div>
 
         <LinkBlockDialog
           open={Boolean(linkPickerAnchorBlockId)}

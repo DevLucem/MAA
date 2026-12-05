@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useId } from "react";
+import { useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Icon } from "../../assets/icons";
 import {
   type DatabasePropertySchema,
@@ -10,13 +11,17 @@ import {
   formatNumberProperty,
   getRowPropertyValue,
   type InlineDatabase,
+  PROPERTY_TYPE_LABELS,
   type PropertyValue,
 } from "../../lib/database-types";
+import { endDocDrag, startDocDrag } from "../../lib/doc-drag-transfer";
 import type { Doc } from "../../lib/docs-utils";
 import { buildDocHref } from "../../lib/entity-urls";
+import { useDismissible } from "../../lib/use-dismissible";
 import { PageItemMenu } from "../PageItemMenu";
 import { ItemIcon } from "../ItemIcon";
 import { PropertyCellInput } from "./PropertyCellInput";
+import { PropertyEditorForm } from "./PropertyEditorPopover";
 
 interface DatabaseTableViewProps {
   db: InlineDatabase;
@@ -31,6 +36,14 @@ interface DatabaseTableViewProps {
     value: PropertyValue
   ) => void;
   onCreateRow: () => void;
+  onUpdateField?: (
+    propertyId: string,
+    patch: Partial<
+      Pick<DatabasePropertySchema, "name" | "type" | "options" | "numberFormat">
+    >
+  ) => void;
+  onHideField?: (propertyId: string) => void;
+  onDeleteField?: (propertyId: string) => void;
 }
 
 /** Semantic sticky-header sortable Table view matching Notion inline tables. */
@@ -43,8 +56,32 @@ export function DatabaseTableView({
   onToggleSort,
   onUpdateProperty,
   onCreateRow,
+  onUpdateField,
+  onHideField,
+  onDeleteField,
 }: DatabaseTableViewProps) {
   const captionId = useId();
+  const [popoverState, setPopoverState] = useState<{
+    propertyId: string;
+    top: number;
+    left: number;
+  } | null>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  useDismissible(Boolean(popoverState), [popoverRef], () =>
+    setPopoverState(null)
+  );
+
+  const openHeaderPopover = (el: HTMLElement, propertyId: string) => {
+    const rect = el.getBoundingClientRect();
+    const width = 248;
+    const left = Math.max(
+      8,
+      Math.min(rect.left, window.innerWidth - width - 8)
+    );
+    const top = Math.min(rect.bottom + 4, window.innerHeight - 300);
+    setPopoverState({ propertyId, top, left });
+  };
   const visibleProps = view.visiblePropertyIds
     .map((id) => db.properties.find((p) => p.id === id))
     .filter((p): p is DatabasePropertySchema => Boolean(p));
@@ -85,7 +122,22 @@ export function DatabaseTableView({
                 >
                   <button
                     type="button"
-                    onClick={() => onToggleSort(prop)}
+                    title={
+                      db.locked
+                        ? `Sort by ${prop.name}`
+                        : `${prop.name} (${PROPERTY_TYPE_LABELS[prop.type]}) — click to edit field`
+                    }
+                    onClick={(e) => {
+                      if (!db.locked && onUpdateField) {
+                        if (popoverState?.propertyId === prop.id) {
+                          setPopoverState(null);
+                        } else {
+                          openHeaderPopover(e.currentTarget, prop.id);
+                        }
+                      } else {
+                        onToggleSort(prop);
+                      }
+                    }}
                     className="flex min-h-8 w-full items-center justify-between gap-2 px-2.5 py-1.5 text-start font-medium text-muted hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
                   >
                     <span className="truncate">{prop.name}</span>
@@ -104,7 +156,7 @@ export function DatabaseTableView({
             {rows.length === 0 ? (
               <tr>
                 <td
-                  colSpan={Math.max(1, visibleProps.length)}
+                  colSpan={Math.max(1, headerProps.length)}
                   className="px-3 py-6 text-center text-xs text-muted"
                 >
                   No matching rows.
@@ -120,6 +172,25 @@ export function DatabaseTableView({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                          {!db.locked && (
+                            <button
+                              type="button"
+                              draggable
+                              aria-label={`Drag ${row.title.trim() || "Untitled"} out of database`}
+                              title="Drag to move page out of database"
+                              onDragStart={(e) => {
+                                e.stopPropagation();
+                                startDocDrag(e.dataTransfer, {
+                                  docId: row.id,
+                                  sourceDatabaseId: db.id,
+                                });
+                              }}
+                              onDragEnd={() => endDocDrag()}
+                              className="inline-flex size-5 shrink-0 cursor-grab items-center justify-center rounded text-muted opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100 active:cursor-grabbing"
+                            >
+                              <Icon name="grip" className="size-3.5" />
+                            </button>
+                          )}
                           {row.icon ? (
                             <ItemIcon
                               icon={row.icon}
@@ -160,6 +231,16 @@ export function DatabaseTableView({
                         <div className="flex shrink-0 items-center gap-0.5">
                           <Link
                             href={buildDocHref(row)}
+                            draggable={!db.locked}
+                            onDragStart={(e) => {
+                              if (db.locked) return;
+                              e.stopPropagation();
+                              startDocDrag(e.dataTransfer, {
+                                docId: row.id,
+                                sourceDatabaseId: db.id,
+                              });
+                            }}
+                            onDragEnd={() => endDocDrag()}
                             className="shrink-0 rounded border border-border bg-surface px-1.5 py-0.5 text-[11px] font-medium text-muted opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 hover:bg-secondary hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-primary"
                           >
                             Open
@@ -240,6 +321,52 @@ export function DatabaseTableView({
           </tfoot>
         </table>
       </div>
+
+      {popoverState &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            role="dialog"
+            aria-label="Edit field"
+            style={{
+              position: "fixed",
+              top: `${popoverState.top}px`,
+              left: `${popoverState.left}px`,
+              width: "248px",
+            }}
+            className="z-50 rounded-lg border border-border bg-canvas shadow-xl"
+          >
+            {(() => {
+              const targetProp = db.properties.find(
+                (p) => p.id === popoverState.propertyId
+              );
+              if (!targetProp || !onUpdateField) return null;
+              const isTitle =
+                targetProp.id === db.titlePropertyId ||
+                targetProp.type === "title";
+              return (
+                <PropertyEditorForm
+                  key={targetProp.id}
+                  prop={targetProp}
+                  isTitleProp={isTitle}
+                  onUpdate={(patch) => onUpdateField(targetProp.id, patch)}
+                  onToggleSort={() => onToggleSort(targetProp)}
+                  onHideInView={
+                    onHideField ? () => onHideField(targetProp.id) : undefined
+                  }
+                  onDelete={
+                    onDeleteField
+                      ? () => onDeleteField(targetProp.id)
+                      : undefined
+                  }
+                  onClose={() => setPopoverState(null)}
+                />
+              );
+            })()}
+          </div>,
+          document.body
+        )}
 
       {!db.locked && (
         <button

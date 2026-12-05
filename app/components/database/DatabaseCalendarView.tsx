@@ -20,6 +20,7 @@ import {
   type PropertyValue,
   todayPlainDate,
 } from "../../lib/database-types";
+import { endDocDrag, startDocDrag } from "../../lib/doc-drag-transfer";
 import type { Doc } from "../../lib/docs-utils";
 import { buildDocHref } from "../../lib/entity-urls";
 import { useTodayIsoDate } from "../../lib/use-client-date";
@@ -224,6 +225,16 @@ export function DatabaseCalendarView({
                       >
                         <Link
                           href={buildDocHref(doc)}
+                          draggable={!db.locked}
+                          onDragStart={(e) => {
+                            if (db.locked) return;
+                            e.stopPropagation();
+                            startDocDrag(e.dataTransfer, {
+                              docId: doc.id,
+                              sourceDatabaseId: db.id,
+                            });
+                          }}
+                          onDragEnd={() => endDocDrag()}
                           className="flex min-w-0 flex-1 items-center gap-1 truncate rounded border border-border bg-surface px-1.5 py-0.5 pe-5 text-[11px] font-medium text-foreground hover:border-primary hover:bg-secondary"
                         >
                           <ItemIcon

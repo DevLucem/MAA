@@ -144,7 +144,7 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
     }
     return toLocalInputValue(new Date().toISOString());
   });
-  const [note, setNote] = useState(source?.note ?? "");
+  const [note, setNote] = useState(transaction?.note ?? "");
   const [repeat, setRepeat] = useState<RecurringFrequency | "none">(
     rule?.frequency ?? "none"
   );
@@ -312,6 +312,7 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
     } else if (rule && isRecurring) {
       updateRecurringRule(rule.id, {
         ...base,
+        note: undefined,
         frequency: repeat,
         interval: parsedInterval,
         startAt: occurredIso,
@@ -323,6 +324,7 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
     } else if (isRecurring) {
       addRecurringRule({
         ...base,
+        note: undefined,
         frequency: repeat,
         interval: parsedInterval,
         startAt: occurredIso,
@@ -738,20 +740,22 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
             </fieldset>
           )}
 
-          <div>
-            <label htmlFor={`${baseId}-note`} className={labelClass}>
-              Note <span className="font-normal">(optional)</span>
-            </label>
-            <RichDescriptionEditor
-              id={`${baseId}-note`}
-              ariaLabel="Note"
-              value={note}
-              onChange={setNote}
-              onBeforeNavigate={close}
-              placeholder="Add notes… (supports ###, - list, 1. list, ---)"
-              className="min-h-16 w-full rounded-md border border-border bg-canvas px-3 py-2 text-sm text-foreground focus-within:outline-2 focus-within:outline-primary"
-            />
-          </div>
+          {!isRecurring && (
+            <div>
+              <label htmlFor={`${baseId}-note`} className={labelClass}>
+                Note <span className="font-normal">(optional)</span>
+              </label>
+              <RichDescriptionEditor
+                id={`${baseId}-note`}
+                ariaLabel="Note"
+                value={note}
+                onChange={setNote}
+                onBeforeNavigate={close}
+                placeholder="Add notes… (supports ###, - list, 1. list, ---)"
+                className="min-h-16 w-full rounded-md border border-border bg-canvas px-3 py-2 text-sm text-foreground focus-within:outline-2 focus-within:outline-primary"
+              />
+            </div>
+          )}
 
           <div className="flex items-center justify-between rounded-lg border border-border bg-canvas px-3 py-2 text-sm">
             <span className="text-muted">

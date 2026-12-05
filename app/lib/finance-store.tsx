@@ -35,6 +35,7 @@ import {
   normalizeCurrency,
   type TransactionInput,
 } from "./finance-utils";
+import { playSound } from "./sound-effects";
 import { useWorkspaceServer } from "./workspace-server-store";
 
 type AccountPatch = Partial<Pick<FinanceAccount, "name" | "icon">>;
@@ -260,6 +261,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         prev.map((r) => (r.id === ruleId ? markOccurrenceHandled(r, occurrence) : r))
       );
       setLastCurrency(tx.currency);
+      playSound(tx.kind === "income" ? "income" : "expense");
     },
     [allRecurring]
   );
@@ -268,6 +270,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     setAllRecurring((prev) =>
       prev.map((r) => (r.id === ruleId ? markOccurrenceHandled(r, occurrence) : r))
     );
+    playSound("trash");
   }, []);
 
   const usedTags = useMemo(() => {
@@ -418,6 +421,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         return parentId ? { ...base, parentId } : base;
       });
       setAllAccounts(next);
+      if (restored > 0) playSound("restore");
       return restored;
     },
     [allAccounts]
@@ -448,6 +452,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     const tx = buildTransaction(input);
     setAllTransactions((prev) => [...prev, tx]);
     setLastCurrency(tx.currency);
+    playSound(tx.kind === "income" ? "income" : "expense");
     return tx;
   }, []);
 
@@ -473,6 +478,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
 
   const deleteTransaction = useCallback((id: string) => {
     setAllTransactions((prev) => prev.filter((tx) => tx.id !== id));
+    playSound("trash");
   }, []);
 
   const getRecurringRule = useCallback(
@@ -489,7 +495,6 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       amount: template.amount,
       fee: template.fee,
       currency: template.currency,
-      ...(template.note ? { note: template.note } : {}),
       tags: normalizeTags(input.tags),
       frequency: input.frequency,
       interval: Math.max(1, Math.min(999, Math.floor(input.interval) || 1)),

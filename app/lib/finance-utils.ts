@@ -380,7 +380,6 @@ export function buildOccurrenceTransaction(
     occurredAt: occurrence.toISOString(),
     recordedAt,
     updatedAt: recordedAt,
-    ...(rule.note ? { note: rule.note } : {}),
     tags: [...rule.tags],
     recurringId: rule.id,
   };

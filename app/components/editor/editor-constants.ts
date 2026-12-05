@@ -171,6 +171,13 @@ export const SLASH_COMMANDS: SlashCommandOption[] = [
     type: "todo-embed",
   },
   {
+    id: "whiteboard",
+    label: "Whiteboard",
+    hint: "Draw, shapes, text & arrows (wb)",
+    keywords: "whiteboard wb draw canvas sketch diagram shapes arrows lines text",
+    type: "whiteboard",
+  },
+  {
     id: "synced-block",
     label: "Synced block",
     hint: "Sync edits across pages",

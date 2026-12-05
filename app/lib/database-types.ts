@@ -582,3 +582,123 @@ export function createDefaultDatabase(
     ],
   };
 }
+
+export const PROPERTY_TYPE_LABELS: Record<DatabasePropertyType, string> = {
+  title: "Title",
+  text: "Text",
+  number: "Number",
+  select: "Select",
+  multi_select: "Multi-select",
+  date: "Date",
+  checkbox: "Checkbox",
+  url: "URL",
+  relation: "Relation",
+  person: "Person",
+  file: "Files",
+  created_time: "Created time",
+  formula: "Formula",
+};
+
+export const EDITABLE_PROPERTY_TYPES: ReadonlyArray<{
+  type: DatabasePropertyType;
+  label: string;
+}> = [
+  { type: "text", label: "Text" },
+  { type: "number", label: "Number" },
+  { type: "select", label: "Select" },
+  { type: "multi_select", label: "Multi-select" },
+  { type: "date", label: "Date" },
+  { type: "checkbox", label: "Checkbox" },
+  { type: "url", label: "URL" },
+  { type: "person", label: "Person" },
+  { type: "created_time", label: "Created time" },
+];
+
+export const OPTION_COLOR_PALETTE: readonly NotionColor[] = [
+  "gray",
+  "brown",
+  "orange",
+  "yellow",
+  "green",
+  "blue",
+  "purple",
+  "pink",
+  "red",
+];
+
+/** Converts an existing row property value cleanly when a field's type changes. */
+export function coercePropertyValueForType(
+  value: PropertyValue | undefined,
+  nextType: DatabasePropertyType
+): PropertyValue {
+  if (value === undefined || value === null) return null;
+
+  switch (nextType) {
+    case "text":
+    case "person":
+    case "url": {
+      if (typeof value === "string") return value;
+      if (typeof value === "number") return String(value);
+      if (typeof value === "boolean") return value ? "Yes" : "No";
+      if (Array.isArray(value)) return value.join(", ");
+      if (isDatePropertyValue(value)) {
+        return value.end ? `${value.start} → ${value.end}` : value.start;
+      }
+      return null;
+    }
+    case "number": {
+      if (typeof value === "number" && Number.isFinite(value)) return value;
+      if (typeof value === "string") {
+        const cleaned = value.trim().replace(/[,%\s]/g, "");
+        if (!cleaned) return null;
+        const parsed = Number(cleaned);
+        return Number.isFinite(parsed) ? parsed : null;
+      }
+      if (typeof value === "boolean") return value ? 1 : 0;
+      return null;
+    }
+    case "checkbox": {
+      if (typeof value === "boolean") return value;
+      if (typeof value === "number") return value !== 0;
+      if (typeof value === "string") {
+        const lower = value.trim().toLowerCase();
+        return lower === "true" || lower === "yes" || lower === "1" || lower === "done";
+      }
+      if (Array.isArray(value)) return value.length > 0;
+      return Boolean(value);
+    }
+    case "select": {
+      if (typeof value === "string") return value.trim() || null;
+      if (Array.isArray(value)) return value[0]?.trim() || null;
+      if (typeof value === "number") return String(value);
+      return null;
+    }
+    case "multi_select": {
+      if (Array.isArray(value)) {
+        return value.map((s) => s.trim()).filter(Boolean);
+      }
+      if (typeof value === "string") {
+        const parts = value
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        return parts;
+      }
+      if (typeof value === "number") return [String(value)];
+      return [];
+    }
+    case "date": {
+      if (isDatePropertyValue(value)) return value;
+      if (typeof value === "string") {
+        const isoMatch = /\d{4}-\d{2}-\d{2}/.exec(value);
+        if (isoMatch) return { start: isoMatch[0] };
+      }
+      return null;
+    }
+    case "created_time":
+    case "formula":
+      return null;
+    default:
+      return value;
+  }
+}

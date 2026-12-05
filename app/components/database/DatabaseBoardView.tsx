@@ -16,6 +16,12 @@ import {
   type NotionColor,
   type PropertyValue,
 } from "../../lib/database-types";
+import {
+  endDocDrag,
+  getActiveDocDrag,
+  readDocDragFromEvent,
+  startDocDrag,
+} from "../../lib/doc-drag-transfer";
 import type { Doc } from "../../lib/docs-utils";
 import { buildDocHref } from "../../lib/entity-urls";
 
@@ -29,6 +35,10 @@ interface DatabaseBoardViewProps {
     value: PropertyValue
   ) => void;
   onCreateRow: (initialProps?: Record<string, PropertyValue>) => void;
+  onDropExternalDoc?: (
+    docId: string,
+    initialProps?: Record<string, PropertyValue>
+  ) => void;
 }
 
 interface BoardGroup {
@@ -46,6 +56,7 @@ export function DatabaseBoardView({
   rows,
   onUpdateProperty,
   onCreateRow,
+  onDropExternalDoc,
 }: DatabaseBoardViewProps) {
   const [draggedDocId, setDraggedDocId] = useState<string | null>(null);
   const [dropGroupKey, setDropGroupKey] = useState<string | null>(null);
@@ -136,8 +147,14 @@ export function DatabaseBoardView({
             key={group.key}
             aria-label={`${group.label} (${group.rows.length})`}
             onDragOver={(e) => {
-              if (db.locked || !draggedDocId) return;
+              if (db.locked) return;
+              const externalDrag = getActiveDocDrag();
+              const isExternal = Boolean(
+                externalDrag && externalDrag.sourceDatabaseId !== db.id
+              );
+              if (!draggedDocId && !isExternal) return;
               e.preventDefault();
+              if (isExternal) e.stopPropagation();
               e.dataTransfer.dropEffect = "move";
               setDropGroupKey(group.key);
             }}
@@ -146,8 +163,26 @@ export function DatabaseBoardView({
             }}
             onDrop={(e) => {
               e.preventDefault();
-              if (!db.locked && draggedDocId) {
-                moveRowToGroup(draggedDocId, group.value);
+              if (!db.locked) {
+                if (draggedDocId) {
+                  moveRowToGroup(draggedDocId, group.value);
+                } else if (onDropExternalDoc) {
+                  const externalDrag = readDocDragFromEvent(e.dataTransfer);
+                  if (externalDrag && externalDrag.sourceDatabaseId !== db.id) {
+                    e.stopPropagation();
+                    const initialProps: Record<string, PropertyValue> | undefined =
+                      groupProp && group.value
+                        ? {
+                            [groupProp.id]:
+                              groupProp.type === "multi_select"
+                                ? [group.value]
+                                : group.value,
+                          }
+                        : undefined;
+                    onDropExternalDoc(externalDrag.docId, initialProps);
+                    endDocDrag();
+                  }
+                }
               }
               setDraggedDocId(null);
               setDropGroupKey(null);
@@ -173,13 +208,18 @@ export function DatabaseBoardView({
                   key={row.id}
                   draggable={!db.locked}
                   onDragStart={(e) => {
+                    e.stopPropagation();
                     setDraggedDocId(row.id);
-                    e.dataTransfer.effectAllowed = "move";
+                    startDocDrag(e.dataTransfer, {
+                      docId: row.id,
+                      sourceDatabaseId: db.id,
+                    });
                     e.dataTransfer.setData("text/plain", row.id);
                   }}
                   onDragEnd={() => {
                     setDraggedDocId(null);
                     setDropGroupKey(null);
+                    endDocDrag();
                   }}
                   className={`group/peekitem rounded-md border border-border bg-canvas p-2.5 shadow-xs transition-colors hover:border-muted ${
                     draggedDocId === row.id ? "opacity-50" : ""

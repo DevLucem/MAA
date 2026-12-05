@@ -9,6 +9,7 @@ export type UiTodoRange = "day" | "week" | "month";
 export type UiTodoLayout = "list" | "board";
 export type UiAgentWidgetMode = "closed" | "floating" | "sidebar";
 export type SidebarMenuId = "docs" | "finance" | "todos";
+export type SoundStyle = "tactile" | "melodic";
 
 export interface UiPrefs {
   desktopSidebarOpen?: boolean;
@@ -28,6 +29,9 @@ export interface UiPrefs {
   agentActiveAgentId?: string;
   agentWidgetMode?: UiAgentWidgetMode;
   recentRoutes?: string[];
+  soundEnabled?: boolean;
+  soundVolume?: number;
+  soundStyle?: SoundStyle;
 }
 
 const EMPTY_UI_PREFS: UiPrefs = Object.freeze({});
@@ -131,6 +135,19 @@ function normalizeUiPrefs(raw: unknown): UiPrefs {
   const recent = sanitizeStringArray(obj.recentRoutes);
   if (recent) prefs.recentRoutes = recent.slice(0, 10);
 
+  if (typeof obj.soundEnabled === "boolean") {
+    prefs.soundEnabled = obj.soundEnabled;
+  }
+  if (
+    typeof obj.soundVolume === "number" &&
+    Number.isFinite(obj.soundVolume)
+  ) {
+    prefs.soundVolume = Math.max(0, Math.min(1, obj.soundVolume));
+  }
+  if (obj.soundStyle === "tactile" || obj.soundStyle === "melodic") {
+    prefs.soundStyle = obj.soundStyle;
+  }
+
   return prefs;
 }
 
@@ -187,6 +204,11 @@ function subscribe(listener: () => void): () => void {
 /** Subscribes to browser-only UI preferences persisted in `localStorage`. */
 export function useUiPrefs(): UiPrefs {
   return useSyncExternalStore(subscribe, getClientSnapshot, getServerSnapshot);
+}
+
+/** Reads the current browser-only UI preferences synchronously. */
+export function getUiPrefsSnapshot(): UiPrefs {
+  return getClientSnapshot();
 }
 
 /** Updates browser-only UI preferences in `localStorage` without touching server workspace state. */

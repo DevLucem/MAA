@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { playSound } from "./sound-effects";
 import { useDocs } from "./docs-store";
 import { createId, getWorkspaceInsights } from "./docs-utils";
 import { useFinance } from "./finance-store";
@@ -563,6 +564,7 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
 
       setIsStreaming(true);
       setRunControlFeedback(null);
+      playSound("send");
 
       const controller = new AbortController();
       abortControllerRef.current = controller;
@@ -705,6 +707,7 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
           status: "connected",
           detail: `Connected to ${config.baseUrl}`,
         });
+        playSound("reply");
 
         appendOrUpdateAssistantMessage(sessionId, assistantMsgId, (m) => ({
           ...m,

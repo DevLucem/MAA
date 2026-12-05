@@ -14,9 +14,11 @@ import { type SettingsSectionId, useAgent } from "../lib/agent-store";
 import { useDocs } from "../lib/docs-store";
 import type { ThemePreference } from "../lib/docs-transfer";
 import { useFinance } from "../lib/finance-store";
+import { playSound } from "../lib/sound-effects";
 import { useTodos } from "../lib/todos-store";
 import {
   type SidebarMenuId,
+  type SoundStyle,
   updateUiPrefs,
   useUiPrefs,
 } from "../lib/ui-prefs";
@@ -85,6 +87,9 @@ export function SettingsDialog({
   const { trashedProjects } = useTodos();
   const uiPrefs = useUiPrefs();
   const hiddenMenus = uiPrefs.hiddenSidebarMenus ?? [];
+  const soundEnabled = uiPrefs.soundEnabled ?? true;
+  const soundVolume = uiPrefs.soundVolume ?? 0.45;
+  const soundStyle: SoundStyle = uiPrefs.soundStyle ?? "tactile";
   const {
     saveStatus,
     saveError,
@@ -707,6 +712,130 @@ export function SettingsDialog({
                       );
                     })}
                   </div>
+                </section>
+
+                {/* Sound Effects Section */}
+                <section className="space-y-3 rounded-lg border border-border bg-canvas/50 p-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <h3 className="text-sm font-semibold text-foreground">
+                        Sound effects
+                      </h3>
+                      <p className="text-xs text-muted">
+                        Subtle audio feedback when completing tasks, recording
+                        transactions, or receiving replies.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={soundEnabled}
+                      aria-label={
+                        soundEnabled
+                          ? "Disable sound effects"
+                          : "Enable sound effects"
+                      }
+                      onClick={() => {
+                        const next = !soundEnabled;
+                        updateUiPrefs({ soundEnabled: next });
+                        if (next) {
+                          playSound("complete", { force: true });
+                        }
+                      }}
+                      className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+                        soundEnabled ? "bg-primary" : "bg-border"
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`block size-4 rounded-full shadow-sm transition-transform ${
+                          soundEnabled
+                            ? "translate-x-4 bg-primary-foreground"
+                            : "translate-x-0 bg-canvas"
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {soundEnabled && (
+                    <div className="space-y-3 rounded-md border border-border bg-surface/60 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-foreground">
+                          Style
+                        </span>
+                        <div
+                          role="group"
+                          aria-label="Sound style"
+                          className="inline-flex gap-1 rounded-md bg-secondary p-0.5"
+                        >
+                          {(
+                            [
+                              { id: "tactile", label: "Tactile" },
+                              { id: "melodic", label: "Melodic" },
+                            ] as const
+                          ).map((option) => (
+                            <button
+                              key={option.id}
+                              type="button"
+                              aria-pressed={soundStyle === option.id}
+                              onClick={() => {
+                                updateUiPrefs({ soundStyle: option.id });
+                                playSound("complete", {
+                                  force: true,
+                                  styleOverride: option.id,
+                                });
+                              }}
+                              className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
+                                soundStyle === option.id
+                                  ? "bg-canvas text-foreground shadow-xs"
+                                  : "text-muted hover:text-foreground"
+                              }`}
+                            >
+                              {option.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <label
+                          htmlFor={`${baseId}-sound-volume`}
+                          className="text-xs font-medium text-foreground"
+                        >
+                          Volume
+                        </label>
+                        <input
+                          id={`${baseId}-sound-volume`}
+                          type="range"
+                          min="0.05"
+                          max="1"
+                          step="0.05"
+                          value={soundVolume}
+                          onChange={(e) => {
+                            const nextVol = Number(e.currentTarget.value);
+                            updateUiPrefs({ soundVolume: nextVol });
+                          }}
+                          onPointerUp={() =>
+                            playSound("complete", {
+                              force: true,
+                              volumeOverride: soundVolume,
+                            })
+                          }
+                          className="h-1.5 flex-1 accent-primary"
+                        />
+                        <span className="w-8 text-end text-[11px] tabular-nums text-muted">
+                          {Math.round(soundVolume * 100)}%
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => playSound("complete", { force: true })}
+                          className="rounded border border-border bg-canvas px-2 py-1 text-[11px] font-medium text-foreground hover:bg-secondary"
+                        >
+                          Test
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </section>
 
                 {/* Keyboard Shortcuts Section */}

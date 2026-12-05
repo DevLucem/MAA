@@ -7,13 +7,20 @@ import { Icon, type IconName } from "../assets/icons";
 import {
   type DatabaseFilter,
   type DatabasePropertySchema,
+  type DatabasePropertyType,
   type DatabaseSort,
   type DatabaseView,
   type DatabaseViewType,
   filterAndSortDatabaseRows,
   type InlineDatabase,
+  PROPERTY_TYPE_LABELS,
   type PropertyValue,
 } from "../lib/database-types";
+import {
+  endDocDrag,
+  getActiveDocDrag,
+  readDocDragFromEvent,
+} from "../lib/doc-drag-transfer";
 import { useDocs } from "../lib/docs-store";
 import { createId } from "../lib/docs-utils";
 import { buildDatabaseHref, buildDocHref } from "../lib/entity-urls";
@@ -23,6 +30,10 @@ import { DatabaseCalendarView } from "./database/DatabaseCalendarView";
 import { DatabaseGalleryView } from "./database/DatabaseGalleryView";
 import { DatabaseTableView } from "./database/DatabaseTableView";
 import { DatabaseTimelineView } from "./database/DatabaseTimelineView";
+import {
+  AddPropertyForm,
+  PropertyEditorForm,
+} from "./database/PropertyEditorPopover";
 import { ItemIcon } from "./ItemIcon";
 
 export const DATABASE_VIEW_ICONS: Record<DatabaseViewType, IconName> = {
@@ -61,8 +72,12 @@ export function InlineDatabaseBlock({
     getDatabase,
     getDatabaseRows,
     updateDatabase,
+    addDatabaseProperty,
+    updateDatabaseProperty,
+    deleteDatabaseProperty,
     createDatabaseRow,
     updateDocProperty,
+    moveDocToDatabase,
   } = useDocs();
 
   const db: InlineDatabase | undefined = getDatabase(databaseId);
@@ -76,6 +91,9 @@ export function InlineDatabaseBlock({
     () => new Set()
   );
   const [sortMenuOpen, setSortMenuOpen] = useState(false);
+  const [fieldsMenuOpen, setFieldsMenuOpen] = useState(false);
+  const [editingFieldId, setEditingFieldId] = useState<string | null>(null);
+  const [addingField, setAddingField] = useState(false);
   const [addViewOpen, setAddViewOpen] = useState(false);
   const [viewMenuTargetId, setViewMenuTargetId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
@@ -84,14 +102,21 @@ export function InlineDatabaseBlock({
   const [runtimeSort, setRuntimeSort] = useState<DatabaseSort | null>(null);
   const [sortAnnouncement, setSortAnnouncement] = useState("");
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isDocDropTarget, setIsDocDropTarget] = useState(false);
 
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const tabListRef = useRef<HTMLDivElement>(null);
   const sortRef = useRef<HTMLDivElement>(null);
+  const fieldsRef = useRef<HTMLDivElement>(null);
   const addViewRef = useRef<HTMLDivElement>(null);
   const viewMenuRef = useRef<HTMLDivElement>(null);
 
   useDismissible(sortMenuOpen, [sortRef], () => setSortMenuOpen(false));
+  useDismissible(fieldsMenuOpen, [fieldsRef], () => {
+    setFieldsMenuOpen(false);
+    setEditingFieldId(null);
+    setAddingField(false);
+  });
   useDismissible(addViewOpen, [addViewRef], () => setAddViewOpen(false));
   useDismissible(Boolean(viewMenuTargetId), [viewMenuRef, tabListRef], () =>
     setViewMenuTargetId(null)
@@ -306,8 +331,43 @@ export function InlineDatabaseBlock({
   const content = (
     <section
       aria-label={`${db.title} database`}
-      className={fullPage || isFullscreen ? "space-y-3" : "space-y-2.5"}
+      onDragOver={(e) => {
+        if (db.locked) return;
+        const drag = getActiveDocDrag();
+        if (!drag || drag.sourceDatabaseId === db.id) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = "move";
+        if (!isDocDropTarget) setIsDocDropTarget(true);
+      }}
+      onDragLeave={(e) => {
+        if (!isDocDropTarget) return;
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setIsDocDropTarget(false);
+        }
+      }}
+      onDrop={(e) => {
+        if (db.locked) return;
+        const drag = readDocDragFromEvent(e.dataTransfer);
+        if (!drag || drag.sourceDatabaseId === db.id) return;
+        e.preventDefault();
+        e.stopPropagation();
+        moveDocToDatabase(drag.docId, db.id);
+        endDocDrag();
+        setIsDocDropTarget(false);
+      }}
+      className={`${fullPage || isFullscreen ? "space-y-3" : "space-y-2.5"} transition-shadow ${
+        isDocDropTarget
+          ? "rounded-lg bg-primary/5 p-2 -m-2 ring-2 ring-primary"
+          : ""
+      }`}
     >
+      {isDocDropTarget && (
+        <div className="pointer-events-none flex items-center gap-1.5 rounded-md bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">
+          <Icon name="database" className="size-3.5 shrink-0" />
+          <span>Drop page to add to {db.title}</span>
+        </div>
+      )}
       {/* Database Title & Layout Controls (inline embeds or fullscreen overlay) */}
       {(!fullPage || isFullscreen) && (
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -667,6 +727,169 @@ export function InlineDatabaseBlock({
             </button>
           )}
 
+          {!db.locked && (
+            <div ref={fieldsRef} className="relative">
+              <button
+                type="button"
+                aria-expanded={fieldsMenuOpen}
+                onClick={() => {
+                  setFieldsMenuOpen((prev) => !prev);
+                  setEditingFieldId(null);
+                  setAddingField(false);
+                }}
+                className={`inline-flex h-7 items-center gap-1 rounded px-2 text-xs transition-colors ${
+                  fieldsMenuOpen
+                    ? "bg-secondary font-medium text-primary"
+                    : "text-muted hover:bg-secondary hover:text-foreground"
+                }`}
+              >
+                <Icon name="settings" className="size-3.5" />
+                <span>Fields</span>
+              </button>
+
+              {fieldsMenuOpen && (
+                <div
+                  role="dialog"
+                  aria-label="Manage database fields"
+                  className="absolute end-0 top-full z-30 mt-1 w-64 rounded-lg border border-border bg-canvas shadow-xl"
+                >
+                  {addingField ? (
+                    <div>
+                      <div className="flex items-center justify-between border-b border-border px-2.5 py-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setAddingField(false)}
+                          className="text-xs text-muted hover:text-foreground"
+                        >
+                          ← Back
+                        </button>
+                        <span className="text-xs font-medium text-foreground">
+                          New field
+                        </span>
+                      </div>
+                      <AddPropertyForm
+                        onAdd={(name: string, type: DatabasePropertyType) => {
+                          addDatabaseProperty(db.id, name, type, activeView.id);
+                          setAddingField(false);
+                        }}
+                        onCancel={() => setAddingField(false)}
+                      />
+                    </div>
+                  ) : editingFieldId ? (
+                    (() => {
+                      const targetProp = db.properties.find(
+                        (p) => p.id === editingFieldId
+                      );
+                      if (!targetProp) return null;
+                      const isTitle =
+                        targetProp.id === db.titlePropertyId ||
+                        targetProp.type === "title";
+                      return (
+                        <div>
+                          <div className="flex items-center justify-between border-b border-border px-2.5 py-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setEditingFieldId(null)}
+                              className="text-xs text-muted hover:text-foreground"
+                            >
+                              ← Fields
+                            </button>
+                            <span className="truncate text-xs font-medium text-foreground">
+                              {targetProp.name}
+                            </span>
+                          </div>
+                          <PropertyEditorForm
+                            key={targetProp.id}
+                            prop={targetProp}
+                            isTitleProp={isTitle}
+                            onUpdate={(patch) =>
+                              updateDatabaseProperty(db.id, targetProp.id, patch)
+                            }
+                            onDelete={() => {
+                              deleteDatabaseProperty(db.id, targetProp.id);
+                              setEditingFieldId(null);
+                            }}
+                            onClose={() => setEditingFieldId(null)}
+                          />
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    <div className="p-1.5">
+                      <div className="px-2 py-1 text-[11px] font-medium text-muted">
+                        Fields ({db.properties.length})
+                      </div>
+                      <div className="max-h-60 space-y-0.5 overflow-y-auto">
+                        {db.properties.map((prop) => {
+                          const isTitle =
+                            prop.id === db.titlePropertyId ||
+                            prop.type === "title";
+                          const isVisible =
+                            isTitle ||
+                            activeView.visiblePropertyIds.includes(prop.id);
+                          return (
+                            <div
+                              key={prop.id}
+                              className="flex items-center gap-1 rounded-md px-1.5 py-1 hover:bg-secondary/70"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isVisible}
+                                disabled={isTitle}
+                                aria-label={`Show ${prop.name} in ${activeView.name}`}
+                                onChange={() => {
+                                  if (isTitle) return;
+                                  const nextIds = isVisible
+                                    ? activeView.visiblePropertyIds.filter(
+                                        (id) => id !== prop.id
+                                      )
+                                    : [
+                                        ...activeView.visiblePropertyIds,
+                                        prop.id,
+                                      ];
+                                  updateDatabase(db.id, {
+                                    views: db.views.map((v) =>
+                                      v.id === activeView.id
+                                        ? { ...v, visiblePropertyIds: nextIds }
+                                        : v
+                                    ),
+                                  });
+                                }}
+                                className="size-3.5 shrink-0 rounded border-border"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setEditingFieldId(prop.id)}
+                                className="flex min-w-0 flex-1 items-center justify-between gap-2 text-start text-xs text-foreground"
+                              >
+                                <span className="truncate font-medium">
+                                  {prop.name}
+                                </span>
+                                <span className="shrink-0 text-[10px] text-muted">
+                                  {PROPERTY_TYPE_LABELS[prop.type]}
+                                </span>
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <div className="mt-1 border-t border-border pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setAddingField(true)}
+                          className="flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-primary hover:bg-secondary"
+                        >
+                          <Icon name="plus" className="size-3.5" />
+                          <span>Add field</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           <button
             type="button"
             aria-expanded={filterOpen}
@@ -872,6 +1095,27 @@ export function InlineDatabaseBlock({
             onToggleSort={handleToggleSort}
             onUpdateProperty={updateDocProperty}
             onCreateRow={() => handleCreateRowAndOpen(undefined, false)}
+            onUpdateField={(propertyId, patch) =>
+              updateDatabaseProperty(db.id, propertyId, patch)
+            }
+            onHideField={(propertyId) => {
+              if (propertyId === db.titlePropertyId) return;
+              updateDatabase(db.id, {
+                views: db.views.map((v) =>
+                  v.id === activeView.id
+                    ? {
+                        ...v,
+                        visiblePropertyIds: v.visiblePropertyIds.filter(
+                          (id) => id !== propertyId
+                        ),
+                      }
+                    : v
+                ),
+              });
+            }}
+            onDeleteField={(propertyId) =>
+              deleteDatabaseProperty(db.id, propertyId)
+            }
           />
         )}
 
@@ -884,6 +1128,10 @@ export function InlineDatabaseBlock({
             onCreateRow={(initialProps) =>
               handleCreateRowAndOpen(initialProps, false)
             }
+            onDropExternalDoc={(docId, initialProps) => {
+              moveDocToDatabase(docId, db.id, initialProps);
+              setIsDocDropTarget(false);
+            }}
           />
         )}
 

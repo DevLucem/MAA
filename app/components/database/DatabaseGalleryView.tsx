@@ -13,6 +13,7 @@ import {
   isDatePropertyValue,
   NOTION_COLOR_PILL_CLASS,
 } from "../../lib/database-types";
+import { endDocDrag, startDocDrag } from "../../lib/doc-drag-transfer";
 import {
   type Doc,
   flattenDocBlocks,
@@ -64,6 +65,7 @@ export function DatabaseGalleryView({
                 b.type !== "columns" &&
                 (b.type === "database" ||
                   b.type === "todo-embed" ||
+                  b.type === "whiteboard" ||
                   htmlToPlainText(b.content).length > 0)
             )
             .slice(0, 4);
@@ -71,6 +73,16 @@ export function DatabaseGalleryView({
           return (
             <article
               key={row.id}
+              draggable={!db.locked}
+              onDragStart={(e) => {
+                if (db.locked) return;
+                e.stopPropagation();
+                startDocDrag(e.dataTransfer, {
+                  docId: row.id,
+                  sourceDatabaseId: db.id,
+                });
+              }}
+              onDragEnd={() => endDocDrag()}
               className="db-gallery-card group/peekitem flex flex-col overflow-hidden rounded-lg border border-border bg-canvas transition-colors"
             >
               <div className="absolute end-2 top-2 z-[2]">
@@ -114,6 +126,16 @@ export function DatabaseGalleryView({
                               className="truncate font-medium text-foreground/80"
                             >
                               ☑️ {text || "Embedded tasks"}
+                            </p>
+                          );
+                        }
+                        if (block.type === "whiteboard") {
+                          return (
+                            <p
+                              key={block.id}
+                              className="truncate font-medium text-foreground/80"
+                            >
+                              🎨 {text || "Whiteboard"}
                             </p>
                           );
                         }

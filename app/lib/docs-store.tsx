@@ -10,10 +10,16 @@ import {
   useState,
 } from "react";
 import {
+  coercePropertyValueForType,
   createDefaultDatabase,
+  type DatabasePropertySchema,
+  type DatabasePropertyType,
   type DatabaseViewType,
   type InlineDatabase,
+  OPTION_COLOR_PALETTE,
+  PROPERTY_TYPE_LABELS,
   type PropertyValue,
+  type SelectOption,
 } from "./database-types";
 import {
   appendPageLinkToBlocks,
@@ -27,7 +33,13 @@ import {
   toggleTodoInBlockList,
 } from "./docs-storage";
 import { type PageExportBundle, preparePageImport } from "./entity-transfer";
-import { createId, type Doc, type DocBlock, type MoveDocTarget } from "./docs-utils";
+import {
+  createId,
+  type Doc,
+  type DocBlock,
+  isDocDescendant,
+  type MoveDocTarget,
+} from "./docs-utils";
 import {
   cloneDatabaseForUnsync,
   collectAllDatabaseIdsInDocs,
@@ -42,6 +54,7 @@ import {
   propagateSyncedBlocks,
   pruneUnreferencedDatabases,
 } from "./synced-blocks";
+import { playSound } from "./sound-effects";
 import { useWorkspaceServer } from "./workspace-server-store";
 
 type DocPatch = Partial<
@@ -80,6 +93,16 @@ interface DocsContextValue {
   toggleFavorite: (id: string) => void;
   duplicateDoc: (id: string) => Doc | null;
   moveDoc: (docId: string, target: MoveDocTarget) => boolean;
+  moveDocToDatabase: (
+    docId: string,
+    databaseId: string,
+    initialProps?: Record<string, PropertyValue>
+  ) => boolean;
+  moveDocOutOfDatabase: (
+    docId: string,
+    targetParentDocId: string,
+    options?: { anchorBlockId?: string; position?: "before" | "after" }
+  ) => boolean;
   deleteDoc: (id: string) => { trashedDocIds: string[]; trashedDbIds: string[] };
   restoreDocs: (ids: string[]) => {
     restoredDocsCount: number;
@@ -95,6 +118,20 @@ interface DocsContextValue {
     initialViewType?: DatabaseViewType
   ) => InlineDatabase;
   updateDatabase: (id: string, patch: DatabasePatch) => void;
+  addDatabaseProperty: (
+    databaseId: string,
+    name: string,
+    type: DatabasePropertyType,
+    activeViewId?: string
+  ) => DatabasePropertySchema | null;
+  updateDatabaseProperty: (
+    databaseId: string,
+    propertyId: string,
+    patch: Partial<
+      Pick<DatabasePropertySchema, "name" | "type" | "options" | "numberFormat">
+    >
+  ) => void;
+  deleteDatabaseProperty: (databaseId: string, propertyId: string) => void;
   createDatabaseRow: (
     databaseId: string,
     initialProps?: Record<string, PropertyValue>,
@@ -478,21 +515,30 @@ export function DocsProvider({ children }: { children: React.ReactNode }) {
     [databases, docs, trashedDatabases, trashedDocs]
   );
 
-  const toggleTodo = useCallback((docId: string, blockId: string) => {
-    const now = new Date().toISOString();
-    setAllDocs((prev) => {
-      const rawNext = prev.map((doc) =>
-        doc.id === docId
-          ? {
-              ...doc,
-              updatedAt: now,
-              blocks: toggleTodoInBlockList(doc.blocks, blockId),
-            }
-          : doc
-      );
-      return propagateSyncedBlocks(prev, rawNext, docId, now);
-    });
-  }, []);
+  const toggleTodo = useCallback(
+    (docId: string, blockId: string) => {
+      const targetDoc = docs.find((d) => d.id === docId);
+      const targetBlock = targetDoc
+        ? findBlockInTree(targetDoc.blocks, blockId)
+        : null;
+      playSound(targetBlock?.checked ? "uncomplete" : "complete");
+
+      const now = new Date().toISOString();
+      setAllDocs((prev) => {
+        const rawNext = prev.map((doc) =>
+          doc.id === docId
+            ? {
+                ...doc,
+                updatedAt: now,
+                blocks: toggleTodoInBlockList(doc.blocks, blockId),
+              }
+            : doc
+        );
+        return propagateSyncedBlocks(prev, rawNext, docId, now);
+      });
+    },
+    [docs]
+  );
 
   const toggleFavorite = useCallback((id: string) => {
     setAllDocs((prev) =>
@@ -580,6 +626,190 @@ export function DocsProvider({ children }: { children: React.ReactNode }) {
     [databases, docs]
   );
 
+  const moveDocToDatabase = useCallback(
+    (
+      docId: string,
+      databaseId: string,
+      initialProps?: Record<string, PropertyValue>
+    ): boolean => {
+      const sourceDoc = docs.find((d) => d.id === docId);
+      const targetDb = databases.find((db) => db.id === databaseId);
+      if (!sourceDoc || !targetDb || targetDb.locked) return false;
+
+      // Prevent circular nesting (cannot move a page into a database inside itself or its descendants)
+      if (
+        sourceDoc.id === targetDb.parentDocId ||
+        isDocDescendant(docs, targetDb.parentDocId, sourceDoc.id)
+      ) {
+        return false;
+      }
+
+      if (sourceDoc.databaseId === targetDb.id) {
+        if (!initialProps || Object.keys(initialProps).length === 0) {
+          return false;
+        }
+        const now = new Date().toISOString();
+        setAllDocs((prev) =>
+          prev.map((d) =>
+            d.id === docId
+              ? {
+                  ...d,
+                  properties: { ...(d.properties ?? {}), ...initialProps },
+                  updatedAt: now,
+                }
+              : d
+          )
+        );
+        return true;
+      }
+
+      const now = new Date().toISOString();
+      const removeIdSet = new Set([docId]);
+
+      setAllDocs((prev) => {
+        const trashedPrev = prev.filter((d) => Boolean(d.trashedAt));
+        const activePrev = prev.filter((d) => !d.trashedAt);
+
+        const nextActive = activePrev.map((d) => {
+          if (d.id === docId) {
+            return {
+              ...d,
+              databaseId: targetDb.id,
+              parentId: targetDb.parentDocId,
+              properties: { ...(d.properties ?? {}), ...(initialProps ?? {}) },
+              updatedAt: now,
+            };
+          }
+          // Remove any page-link block referencing the moved doc from its old parent
+          const cleaned = removePageLinkBlocksForIds(d.blocks, removeIdSet);
+          if (cleaned.changed) {
+            return { ...d, blocks: cleaned.blocks, updatedAt: now };
+          }
+          return d;
+        });
+
+        const reconciled = reconcileSubpagesWithBlocks(nextActive, databases);
+        return [...reconciled.docs, ...trashedPrev];
+      });
+      playSound("drop");
+      return true;
+    },
+    [databases, docs]
+  );
+
+  const moveDocOutOfDatabase = useCallback(
+    (
+      docId: string,
+      targetParentDocId: string,
+      options?: { anchorBlockId?: string; position?: "before" | "after" }
+    ): boolean => {
+      const sourceDoc = docs.find((d) => d.id === docId);
+      const targetParent = docs.find((d) => d.id === targetParentDocId);
+      if (!sourceDoc || !targetParent || !sourceDoc.databaseId) return false;
+
+      const sourceDb = databases.find((db) => db.id === sourceDoc.databaseId);
+      if (sourceDb?.locked) return false;
+
+      if (
+        sourceDoc.id === targetParentDocId ||
+        isDocDescendant(docs, targetParentDocId, sourceDoc.id)
+      ) {
+        return false;
+      }
+
+      const now = new Date().toISOString();
+      const pageLinkBlock: DocBlock = {
+        id: createId(),
+        type: "page-link",
+        linkedDocId: sourceDoc.id,
+        content: sourceDoc.title.trim() || "Untitled",
+      };
+
+      const insertAtAnchor = (
+        list: DocBlock[],
+        anchorId: string,
+        position: "before" | "after"
+      ): { blocks: DocBlock[]; inserted: boolean } => {
+        const idx = list.findIndex((b) => b.id === anchorId);
+        if (idx !== -1) {
+          const copy = [...list];
+          copy.splice(position === "after" ? idx + 1 : idx, 0, pageLinkBlock);
+          return { blocks: copy, inserted: true };
+        }
+        let inserted = false;
+        const mapped = list.map((b) => {
+          if (inserted || b.type !== "columns" || !Array.isArray(b.columns)) {
+            return b;
+          }
+          const nextCols = b.columns.map((col) => {
+            if (inserted) return col;
+            const res = insertAtAnchor(col, anchorId, position);
+            if (res.inserted) {
+              inserted = true;
+              return res.blocks;
+            }
+            return col;
+          });
+          return inserted ? { ...b, columns: nextCols } : b;
+        });
+        return { blocks: mapped, inserted };
+      };
+
+      setAllDocs((prev) => {
+        const trashedPrev = prev.filter((d) => Boolean(d.trashedAt));
+        const activePrev = prev.filter((d) => !d.trashedAt);
+        const removeIdSet = new Set([docId]);
+
+        const nextActive = activePrev.map((d) => {
+          if (d.id === docId) {
+            const nextDoc: Doc = {
+              ...d,
+              parentId: targetParentDocId,
+              updatedAt: now,
+            };
+            delete nextDoc.databaseId;
+            return nextDoc;
+          }
+          if (d.id === targetParentDocId) {
+            const baseBlocks = removePageLinkBlocksForIds(
+              d.blocks,
+              removeIdSet
+            ).blocks;
+            let updatedBlocks: DocBlock[];
+            if (options?.anchorBlockId) {
+              const res = insertAtAnchor(
+                baseBlocks,
+                options.anchorBlockId,
+                options.position ?? "before"
+              );
+              updatedBlocks = res.inserted
+                ? res.blocks
+                : appendPageLinkToBlocks(
+                    baseBlocks,
+                    sourceDoc.id,
+                    sourceDoc.title
+                  );
+            } else {
+              updatedBlocks = appendPageLinkToBlocks(
+                baseBlocks,
+                sourceDoc.id,
+                sourceDoc.title
+              );
+            }
+            return { ...d, blocks: updatedBlocks, updatedAt: now };
+          }
+          return d;
+        });
+
+        const reconciled = reconcileSubpagesWithBlocks(nextActive, databases);
+        return [...reconciled.docs, ...trashedPrev];
+      });
+      playSound("drop");
+      return true;
+    },
+    [databases, docs]
+  );
+
   /** Moves a document (plus its nested subpages and unshared inline databases) to Trash. */
   const deleteDoc = useCallback(
     (id: string) => {
@@ -651,6 +881,9 @@ export function DocsProvider({ children }: { children: React.ReactNode }) {
         );
       }
 
+      if (finalTrashedDocIds.size > 0 || trashedDbIds.size > 0) {
+        playSound("trash");
+      }
       return {
         trashedDocIds: [...finalTrashedDocIds],
         trashedDbIds: [...trashedDbIds],
@@ -668,6 +901,7 @@ export function DocsProvider({ children }: { children: React.ReactNode }) {
       if (requested.length === 0) {
         return { restoredDocsCount: 0, restoredDbsCount: 0 };
       }
+      playSound("restore");
 
       const toRestoreDocIds = new Set<string>();
       const toRestoreDbIds = new Set<string>();
@@ -812,6 +1046,250 @@ export function DocsProvider({ children }: { children: React.ReactNode }) {
       prev.map((db) => (db.id === id ? { ...db, ...patch } : db))
     );
   }, []);
+
+  const addDatabaseProperty = useCallback(
+    (
+      databaseId: string,
+      name: string,
+      type: DatabasePropertyType,
+      activeViewId?: string
+    ): DatabasePropertySchema | null => {
+      const targetDb = databases.find((db) => db.id === databaseId);
+      if (!targetDb || targetDb.locked) return null;
+
+      const resolvedType: DatabasePropertyType =
+        type === "title" ? "text" : type;
+      const trimmedName = name.trim() || PROPERTY_TYPE_LABELS[resolvedType];
+      const newProp: DatabasePropertySchema = {
+        id: createId(),
+        name: trimmedName,
+        type: resolvedType,
+        ...(resolvedType === "select" || resolvedType === "multi_select"
+          ? { options: [] }
+          : {}),
+        ...(resolvedType === "number" ? { numberFormat: "number" } : {}),
+        ...(resolvedType === "created_time" ? { readOnly: true } : {}),
+      };
+
+      setAllDatabases((prev) =>
+        prev.map((db) => {
+          if (db.id !== databaseId) return db;
+          return {
+            ...db,
+            properties: [...db.properties, newProp],
+            views: db.views.map((view) => {
+              const shouldShow =
+                view.id === activeViewId || view.type === "table";
+              if (!shouldShow || view.visiblePropertyIds.includes(newProp.id)) {
+                return view;
+              }
+              return {
+                ...view,
+                visiblePropertyIds: [...view.visiblePropertyIds, newProp.id],
+              };
+            }),
+          };
+        })
+      );
+
+      return newProp;
+    },
+    [databases]
+  );
+
+  const updateDatabaseProperty = useCallback(
+    (
+      databaseId: string,
+      propertyId: string,
+      patch: Partial<
+        Pick<
+          DatabasePropertySchema,
+          "name" | "type" | "options" | "numberFormat"
+        >
+      >
+    ) => {
+      const targetDb = databases.find((db) => db.id === databaseId);
+      if (!targetDb || targetDb.locked) return;
+      const prevProp = targetDb.properties.find((p) => p.id === propertyId);
+      if (!prevProp) return;
+
+      const isTitleProp =
+        propertyId === targetDb.titlePropertyId || prevProp.type === "title";
+      const nextType: DatabasePropertyType = isTitleProp
+        ? "title"
+        : (patch.type ?? prevProp.type);
+      const typeChanged = nextType !== prevProp.type;
+
+      // Detect renamed select/multi-select options to keep row values synced
+      const renamedOptionMap = new Map<string, string>();
+      if (patch.options && prevProp.options) {
+        const prevById = new Map(prevProp.options.map((o) => [o.id, o.name]));
+        for (const nextOpt of patch.options) {
+          const oldName = prevById.get(nextOpt.id);
+          if (oldName && oldName !== nextOpt.name) {
+            renamedOptionMap.set(oldName, nextOpt.name);
+          }
+        }
+      }
+
+      // If switching to select/multi_select with no options yet, seed options from existing row values
+      let seededOptions: SelectOption[] | undefined =
+        patch.options ?? prevProp.options;
+      if (
+        typeChanged &&
+        (nextType === "select" || nextType === "multi_select")
+      ) {
+        const existing = seededOptions ?? [];
+        const existingNames = new Set(existing.map((o) => o.name));
+        const discovered: SelectOption[] = [...existing];
+        const dbRows = docs.filter((d) => d.databaseId === databaseId);
+        for (const row of dbRows) {
+          const coerced = coercePropertyValueForType(
+            row.properties?.[propertyId],
+            nextType
+          );
+          const names = Array.isArray(coerced)
+            ? coerced
+            : typeof coerced === "string" && coerced
+              ? [coerced]
+              : [];
+          for (const optName of names) {
+            if (!existingNames.has(optName)) {
+              existingNames.add(optName);
+              discovered.push({
+                id: createId(),
+                name: optName,
+                color:
+                  OPTION_COLOR_PALETTE[
+                    discovered.length % OPTION_COLOR_PALETTE.length
+                  ],
+              });
+            }
+          }
+        }
+        seededOptions = discovered;
+      }
+
+      setAllDatabases((prev) =>
+        prev.map((db) => {
+          if (db.id !== databaseId) return db;
+          return {
+            ...db,
+            properties: db.properties.map((prop) => {
+              if (prop.id !== propertyId) return prop;
+              const nextName =
+                patch.name !== undefined
+                  ? patch.name.trim() || prop.name
+                  : prop.name;
+              const updated: DatabasePropertySchema = {
+                ...prop,
+                name: nextName,
+                type: nextType,
+                readOnly:
+                  nextType === "created_time" || nextType === "formula"
+                    ? true
+                    : undefined,
+                ...(nextType === "select" || nextType === "multi_select"
+                  ? { options: seededOptions ?? [] }
+                  : { options: undefined }),
+                ...(nextType === "number"
+                  ? {
+                      numberFormat:
+                        patch.numberFormat ?? prop.numberFormat ?? "number",
+                    }
+                  : { numberFormat: undefined }),
+              };
+              return updated;
+            }),
+          };
+        })
+      );
+
+      if (typeChanged || renamedOptionMap.size > 0) {
+        const now = new Date().toISOString();
+        setAllDocs((prev) =>
+          prev.map((d) => {
+            if (d.databaseId !== databaseId || !d.properties) return d;
+            if (!(propertyId in d.properties)) return d;
+            let nextVal = d.properties[propertyId];
+            if (typeChanged) {
+              nextVal = coercePropertyValueForType(nextVal, nextType);
+            }
+            if (renamedOptionMap.size > 0) {
+              if (typeof nextVal === "string" && renamedOptionMap.has(nextVal)) {
+                nextVal = renamedOptionMap.get(nextVal) ?? nextVal;
+              } else if (Array.isArray(nextVal)) {
+                nextVal = nextVal.map((item) =>
+                  renamedOptionMap.get(item) ?? item
+                );
+              }
+            }
+            return {
+              ...d,
+              properties: { ...d.properties, [propertyId]: nextVal },
+              updatedAt: now,
+            };
+          })
+        );
+      }
+    },
+    [databases, docs]
+  );
+
+  const deleteDatabaseProperty = useCallback(
+    (databaseId: string, propertyId: string) => {
+      const targetDb = databases.find((db) => db.id === databaseId);
+      if (!targetDb || targetDb.locked) return;
+      if (propertyId === targetDb.titlePropertyId) return;
+
+      setAllDatabases((prev) =>
+        prev.map((db) => {
+          if (db.id !== databaseId) return db;
+          return {
+            ...db,
+            properties: db.properties.filter((p) => p.id !== propertyId),
+            views: db.views.map((view) => ({
+              ...view,
+              visiblePropertyIds: view.visiblePropertyIds.filter(
+                (id) => id !== propertyId
+              ),
+              filters: view.filters?.filter((f) => f.propertyId !== propertyId),
+              sorts: view.sorts?.filter((s) => s.propertyId !== propertyId),
+              groupByPropertyId:
+                view.groupByPropertyId === propertyId
+                  ? undefined
+                  : view.groupByPropertyId,
+              timelineByPropertyId:
+                view.timelineByPropertyId === propertyId
+                  ? undefined
+                  : view.timelineByPropertyId,
+              calendarByPropertyId:
+                view.calendarByPropertyId === propertyId
+                  ? undefined
+                  : view.calendarByPropertyId,
+            })),
+          };
+        })
+      );
+
+      const now = new Date().toISOString();
+      setAllDocs((prev) =>
+        prev.map((d) => {
+          if (
+            d.databaseId !== databaseId ||
+            !d.properties ||
+            !(propertyId in d.properties)
+          ) {
+            return d;
+          }
+          const nextProps = { ...d.properties };
+          delete nextProps[propertyId];
+          return { ...d, properties: nextProps, updatedAt: now };
+        })
+      );
+    },
+    [databases]
+  );
 
   const createDatabaseRow = useCallback(
     (
@@ -1093,12 +1571,17 @@ export function DocsProvider({ children }: { children: React.ReactNode }) {
       toggleFavorite,
       duplicateDoc,
       moveDoc,
+      moveDocToDatabase,
+      moveDocOutOfDatabase,
       deleteDoc,
       restoreDocs,
       permanentlyDeleteDocs,
       emptyTrash,
       createDatabase,
       updateDatabase,
+      addDatabaseProperty,
+      updateDatabaseProperty,
+      deleteDatabaseProperty,
       createDatabaseRow,
       updateDocProperty,
       getExportSnapshot,
@@ -1115,6 +1598,7 @@ export function DocsProvider({ children }: { children: React.ReactNode }) {
       createDatabaseRow,
       createDoc,
       databases,
+      deleteDatabaseProperty,
       deleteDoc,
       docs,
       duplicateDoc,
@@ -1129,6 +1613,8 @@ export function DocsProvider({ children }: { children: React.ReactNode }) {
       importPage,
       insertSyncedBlock,
       moveDoc,
+      moveDocOutOfDatabase,
+      moveDocToDatabase,
       permanentlyDeleteDocs,
       restoreDocs,
       syncedClipboardId,
@@ -1138,8 +1624,10 @@ export function DocsProvider({ children }: { children: React.ReactNode }) {
       trashedDocs,
       unsyncBlock,
       updateDatabase,
+      updateDatabaseProperty,
       updateDoc,
       updateDocProperty,
+      addDatabaseProperty,
     ]
   );
 

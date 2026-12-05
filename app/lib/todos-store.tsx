@@ -40,6 +40,7 @@ import {
   type TodoViewLayout,
 } from "./todos-utils";
 import { useTodayIsoDate } from "./use-client-date";
+import { playSound } from "./sound-effects";
 import { useWorkspaceServer } from "./workspace-server-store";
 
 export interface CreateTaskInput {
@@ -589,6 +590,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
         return parentId ? { ...base, parentId } : base;
       });
       setAllProjects(next);
+      if (restored > 0) playSound("restore");
       return restored;
     },
     [allProjects]
@@ -886,6 +888,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       };
 
       setAllTasks((prev) => [...prev, task]);
+      playSound("add");
       return task;
     },
     [allTasks]
@@ -1044,6 +1047,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       setActiveTaskModalId((curr) =>
         curr && removeIds.has(curr) ? null : curr
       );
+      playSound("trash");
 
       setToast({
         id: createId(),
@@ -1092,6 +1096,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
                 : t
             )
           );
+          playSound("complete");
 
           setToast({
             id: createId(),
@@ -1134,6 +1139,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
               : t
           )
         );
+        playSound("complete");
 
         setToast({
           id: createId(),
@@ -1158,6 +1164,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       }
 
       // Reopening a previously completed task
+      playSound("uncomplete");
       setAllTasks((prev) =>
         prev.map((t) => {
           if (t.id !== id) return t;
@@ -1231,6 +1238,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       }
     ) => {
       const nowIso = new Date().toISOString();
+      playSound("drop");
       setAllTasks((prev) => {
         const moving = prev.find((t) => t.id === taskId);
         if (!moving) return prev;

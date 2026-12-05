@@ -650,6 +650,9 @@ function summarizeBlockPreview(
     case "todo-embed": {
       return `${htmlToPlainText(block.content).trim() || "Embedded tasks"} (Tasks)`;
     }
+    case "whiteboard": {
+      return `${htmlToPlainText(block.content).trim() || "Whiteboard"} (Whiteboard)`;
+    }
     case "divider":
       return "Divider";
     case "columns": {
