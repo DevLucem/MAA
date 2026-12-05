@@ -58,11 +58,31 @@ export interface PendingRunInteraction {
   command?: string;
 }
 
+export type AgentAttachmentKind = "image" | "file" | "doc";
+
+export interface AgentAttachment {
+  id: string;
+  kind: AgentAttachmentKind;
+  name: string;
+  mimeType: string;
+  size: number;
+  /** Base64 data URL (e.g. `data:image/png;base64,...` or `data:application/pdf;base64,...`). */
+  dataUrl?: string;
+  /** UTF-8 text content for text/code/markdown files and workspace documents. */
+  textContent?: string;
+  /** Linked MAA workspace document ID when attaching a workspace doc. */
+  docId?: string;
+  /** Natural image dimensions (px) when `kind === "image"`. */
+  width?: number;
+  height?: number;
+}
+
 export interface AgentChatMessage {
   id: string;
   role: "user" | "assistant" | "system";
   content: string;
   createdAt: string;
+  attachments?: AgentAttachment[];
   agentId?: string;
   agentUsername?: string;
   runId?: string;
@@ -222,6 +242,72 @@ export function normalizeAgentProfiles(
   return enforced;
 }
 
+function normalizeAgentAttachments(raw: unknown): AgentAttachment[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const result: AgentAttachment[] = [];
+  const seenIds = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const id =
+      typeof obj.id === "string" && obj.id.trim() ? obj.id.trim() : createId();
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+    const kind: AgentAttachmentKind =
+      obj.kind === "image" || obj.kind === "doc" ? obj.kind : "file";
+    const name =
+      typeof obj.name === "string" && obj.name.trim()
+        ? obj.name.trim()
+        : kind === "image"
+          ? "image"
+          : "attachment";
+    const mimeType =
+      typeof obj.mimeType === "string" && obj.mimeType.trim()
+        ? obj.mimeType.trim()
+        : kind === "doc"
+          ? "text/markdown"
+          : "application/octet-stream";
+    const size =
+      typeof obj.size === "number" && Number.isFinite(obj.size) && obj.size >= 0
+        ? Math.floor(obj.size)
+        : 0;
+    const dataUrl =
+      typeof obj.dataUrl === "string" && obj.dataUrl.startsWith("data:")
+        ? obj.dataUrl
+        : undefined;
+    const textContent =
+      typeof obj.textContent === "string" ? obj.textContent : undefined;
+    const docId =
+      typeof obj.docId === "string" && obj.docId.trim()
+        ? obj.docId.trim()
+        : undefined;
+    const width =
+      typeof obj.width === "number" && Number.isFinite(obj.width) && obj.width > 0
+        ? Math.round(obj.width)
+        : undefined;
+    const height =
+      typeof obj.height === "number" &&
+      Number.isFinite(obj.height) &&
+      obj.height > 0
+        ? Math.round(obj.height)
+        : undefined;
+    if (!dataUrl && textContent === undefined) continue;
+    result.push({
+      id,
+      kind,
+      name,
+      mimeType,
+      size,
+      ...(dataUrl ? { dataUrl } : {}),
+      ...(textContent !== undefined ? { textContent } : {}),
+      ...(docId ? { docId } : {}),
+      ...(width !== undefined ? { width } : {}),
+      ...(height !== undefined ? { height } : {}),
+    });
+  }
+  return result.length > 0 ? result : undefined;
+}
+
 export function normalizeAgentSessions(raw: unknown): AgentChatSession[] {
   if (!Array.isArray(raw)) return [];
   const result: AgentChatSession[] = [];
@@ -238,40 +324,44 @@ export function normalizeAgentSessions(raw: unknown): AgentChatSession[] {
       .filter((m): m is Record<string, unknown> =>
         Boolean(m && typeof m === "object")
       )
-      .map((m) => ({
-        id: typeof m.id === "string" && m.id ? m.id : createId(),
-        role:
-          m.role === "user" || m.role === "assistant" || m.role === "system"
-            ? m.role
-            : "assistant",
-        content: typeof m.content === "string" ? m.content : "",
-        createdAt:
-          typeof m.createdAt === "string"
-            ? m.createdAt
-            : new Date().toISOString(),
-        ...(typeof m.agentId === "string" && m.agentId
-          ? { agentId: m.agentId }
-          : {}),
-        ...(typeof m.agentUsername === "string" && m.agentUsername
-          ? { agentUsername: m.agentUsername }
-          : {}),
-        ...(typeof m.runId === "string" ? { runId: m.runId } : {}),
-        ...(typeof m.responseId === "string"
-          ? { responseId: m.responseId }
-          : {}),
-        ...(m.endpointUsed === "chat" ||
-        m.endpointUsed === "runs" ||
-        m.endpointUsed === "responses"
-          ? { endpointUsed: m.endpointUsed }
-          : {}),
-        status:
-          m.status === "error" || m.status === "stopped" ? m.status : "done",
-        ...(typeof m.error === "string" ? { error: m.error } : {}),
-        ...(typeof m.thinking === "string" ? { thinking: m.thinking } : {}),
-        ...(Array.isArray(m.toolSteps)
-          ? { toolSteps: m.toolSteps as AgentChatMessage["toolSteps"] }
-          : {}),
-      }));
+      .map((m) => {
+        const attachments = normalizeAgentAttachments(m.attachments);
+        return {
+          id: typeof m.id === "string" && m.id ? m.id : createId(),
+          role:
+            m.role === "user" || m.role === "assistant" || m.role === "system"
+              ? m.role
+              : "assistant",
+          content: typeof m.content === "string" ? m.content : "",
+          createdAt:
+            typeof m.createdAt === "string"
+              ? m.createdAt
+              : new Date().toISOString(),
+          ...(attachments ? { attachments } : {}),
+          ...(typeof m.agentId === "string" && m.agentId
+            ? { agentId: m.agentId }
+            : {}),
+          ...(typeof m.agentUsername === "string" && m.agentUsername
+            ? { agentUsername: m.agentUsername }
+            : {}),
+          ...(typeof m.runId === "string" ? { runId: m.runId } : {}),
+          ...(typeof m.responseId === "string"
+            ? { responseId: m.responseId }
+            : {}),
+          ...(m.endpointUsed === "chat" ||
+          m.endpointUsed === "runs" ||
+          m.endpointUsed === "responses"
+            ? { endpointUsed: m.endpointUsed }
+            : {}),
+          status:
+            m.status === "error" || m.status === "stopped" ? m.status : "done",
+          ...(typeof m.error === "string" ? { error: m.error } : {}),
+          ...(typeof m.thinking === "string" ? { thinking: m.thinking } : {}),
+          ...(Array.isArray(m.toolSteps)
+            ? { toolSteps: m.toolSteps as AgentChatMessage["toolSteps"] }
+            : {}),
+        };
+      });
 
     result.push({
       id: s.id,
@@ -1034,11 +1124,117 @@ function processSseEventPayload(
   }
 }
 
+export interface HermesTurnMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+  attachments?: AgentAttachment[];
+}
+
+function buildTextWithInlinedDocuments(
+  content: string,
+  attachments?: AgentAttachment[]
+): string {
+  const parts: string[] = [];
+  if (content.trim()) {
+    parts.push(content.trim());
+  }
+  if (attachments && attachments.length > 0) {
+    for (const att of attachments) {
+      if (att.textContent !== undefined) {
+        const label =
+          att.kind === "doc"
+            ? `Workspace Document: ${att.name}`
+            : `Attached File: ${att.name} (${att.mimeType})`;
+        parts.push(
+          `--- ${label} ---\n${att.textContent}\n--- End of ${att.name} ---`
+        );
+      }
+    }
+  }
+  return parts.join("\n\n");
+}
+
+function buildChatCompletionsMessage(msg: HermesTurnMessage): {
+  role: "system" | "user" | "assistant";
+  content: string | Array<Record<string, unknown>>;
+} {
+  const attachments = msg.attachments ?? [];
+  const binaryOrImageAttachments = attachments.filter(
+    (att) =>
+      (att.kind === "image" && Boolean(att.dataUrl)) ||
+      (att.kind === "file" && att.textContent === undefined && Boolean(att.dataUrl))
+  );
+  const combinedText = buildTextWithInlinedDocuments(msg.content, attachments);
+
+  if (binaryOrImageAttachments.length === 0) {
+    return { role: msg.role, content: combinedText };
+  }
+
+  const contentParts: Array<Record<string, unknown>> = [];
+  if (combinedText) {
+    contentParts.push({ type: "text", text: combinedText });
+  }
+  for (const att of binaryOrImageAttachments) {
+    if (att.kind === "image" && att.dataUrl) {
+      contentParts.push({
+        type: "image_url",
+        image_url: { url: att.dataUrl },
+      });
+    } else if (att.dataUrl) {
+      contentParts.push({
+        type: "file",
+        file: {
+          filename: att.name,
+          file_data: att.dataUrl,
+        },
+      });
+    }
+  }
+  return { role: msg.role, content: contentParts };
+}
+
+function buildResponsesInputItem(msg: HermesTurnMessage): {
+  role: "system" | "user" | "assistant";
+  content: string | Array<Record<string, unknown>>;
+} {
+  const attachments = msg.attachments ?? [];
+  const binaryOrImageAttachments = attachments.filter(
+    (att) =>
+      (att.kind === "image" && Boolean(att.dataUrl)) ||
+      (att.kind === "file" && att.textContent === undefined && Boolean(att.dataUrl))
+  );
+  const combinedText = buildTextWithInlinedDocuments(msg.content, attachments);
+
+  if (binaryOrImageAttachments.length === 0) {
+    return { role: msg.role, content: combinedText };
+  }
+
+  const contentParts: Array<Record<string, unknown>> = [];
+  if (combinedText) {
+    contentParts.push({ type: "input_text", text: combinedText });
+  }
+  for (const att of binaryOrImageAttachments) {
+    if (att.kind === "image" && att.dataUrl) {
+      contentParts.push({
+        type: "input_image",
+        image_url: att.dataUrl,
+      });
+    } else if (att.dataUrl) {
+      contentParts.push({
+        type: "input_file",
+        filename: att.name,
+        file_data: att.dataUrl,
+      });
+    }
+  }
+  return { role: msg.role, content: contentParts };
+}
+
 /** Sends a multi-turn or streaming request to Hermes using the configured endpoint (/v1/chat/completions, /v1/runs, or /v1/responses). */
 export async function sendHermesTurn(params: {
   config: HermesAgentConfig;
   sessionKey: string;
-  messages: Array<{ role: "system" | "user" | "assistant"; content: string }>;
+  messages: HermesTurnMessage[];
   previousResponseId?: string;
   signal?: AbortSignal;
   callbacks: StreamCallbacks;
@@ -1049,16 +1245,49 @@ export async function sendHermesTurn(params: {
   let endpointPath = "/v1/chat/completions";
   let bodyPayload: Record<string, unknown>;
 
-  const latestUserMsg =
-    [...messages].reverse().find((m) => m.role === "user")?.content ?? "";
+  const latestUserMessage = [...messages]
+    .reverse()
+    .find((m) => m.role === "user");
+  const latestUserText = latestUserMessage
+    ? buildTextWithInlinedDocuments(
+        latestUserMessage.content,
+        latestUserMessage.attachments
+      )
+    : "";
+  const latestUserAttachments = latestUserMessage?.attachments ?? [];
 
   if (config.endpointMode === "runs") {
     endpointPath = "/v1/runs";
+    const formattedMessages = messages.map(buildChatCompletionsMessage);
     bodyPayload = {
       model: config.model || "hermes-agent",
-      input: latestUserMsg,
-      prompt: latestUserMsg,
-      messages,
+      input:
+        latestUserText ||
+        (latestUserAttachments.length > 0
+          ? `Attached ${latestUserAttachments.map((a) => a.name).join(", ")}`
+          : ""),
+      prompt:
+        latestUserText ||
+        (latestUserAttachments.length > 0
+          ? `Attached ${latestUserAttachments.map((a) => a.name).join(", ")}`
+          : ""),
+      messages: formattedMessages,
+      ...(latestUserAttachments.length > 0
+        ? {
+            attachments: latestUserAttachments.map((a) => ({
+              id: a.id,
+              kind: a.kind,
+              name: a.name,
+              mime_type: a.mimeType,
+              size: a.size,
+              ...(a.dataUrl ? { data_url: a.dataUrl } : {}),
+              ...(a.textContent !== undefined
+                ? { text_content: a.textContent }
+                : {}),
+              ...(a.docId ? { doc_id: a.docId } : {}),
+            })),
+          }
+        : {}),
       session_key: sessionKey,
       stream: config.stream,
     };
@@ -1066,7 +1295,7 @@ export async function sendHermesTurn(params: {
     endpointPath = "/v1/responses";
     bodyPayload = {
       model: config.model || "hermes-agent",
-      input: messages.map((m) => ({ role: m.role, content: m.content })),
+      input: messages.map(buildResponsesInputItem),
       stream: config.stream,
       ...(previousResponseId ? { previous_response_id: previousResponseId } : {}),
     };
@@ -1074,7 +1303,7 @@ export async function sendHermesTurn(params: {
     endpointPath = "/v1/chat/completions";
     bodyPayload = {
       model: config.model || "hermes-agent",
-      messages,
+      messages: messages.map(buildChatCompletionsMessage),
       stream: config.stream,
     };
   }

@@ -1,16 +1,25 @@
 "use client";
 
 import {
+  type ChangeEvent,
+  type ClipboardEvent,
+  type DragEvent,
   type FormEvent,
   type KeyboardEvent,
   useCallback,
   useId,
+  useMemo,
   useRef,
   useState,
 } from "react";
 import { Icon } from "../assets/icons";
+import {
+  FILE_INPUT_ACCEPT,
+  readFilesToAttachments,
+} from "../lib/agent-attachments";
 import { useAgent } from "../lib/agent-store";
 import {
+  type AgentAttachment,
   createHermesJob,
   createHermesRemoteSession,
   fetchHermesJobs,
@@ -20,6 +29,11 @@ import {
   type HermesRemoteSession,
 } from "../lib/hermes-client";
 import { useChatAutoScroll } from "../lib/use-chat-autoscroll";
+import {
+  ComposerAttachmentBar,
+  MessageAttachmentList,
+  WorkspaceDocPickerButton,
+} from "./AgentAttachmentsUI";
 
 const STARTER_PROMPTS = [
   {
@@ -87,6 +101,11 @@ export function AgentChatHome() {
   } = useAgent();
 
   const [input, setInput] = useState("");
+  const [pendingAttachments, setPendingAttachments] = useState<
+    AgentAttachment[]
+  >([]);
+  const [attachmentErrors, setAttachmentErrors] = useState<string[]>([]);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [clarifyText, setClarifyText] = useState("");
 
   // Side drawer state for /api/sessions & /api/jobs management
@@ -105,6 +124,7 @@ export function AgentChatHome() {
   const [newJobSchedule, setNewJobSchedule] = useState("");
 
   const formRef = useRef<HTMLFormElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const { scrollContainerRef, handleScroll } = useChatAutoScroll({
     sessionId: activeSession.id,
     messages: activeSession.messages,
@@ -143,12 +163,102 @@ export function AgentChatHome() {
     }
   }, [config, setConnectionState]);
 
+  const attachedDocIds = useMemo(
+    () =>
+      new Set(
+        pendingAttachments
+          .filter((att) => att.kind === "doc" && att.docId)
+          .map((att) => att.docId as string)
+      ),
+    [pendingAttachments]
+  );
+
+  const addFiles = useCallback(
+    async (files: FileList | File[]) => {
+      if (!files || files.length === 0) return;
+      const { attachments, errors } = await readFilesToAttachments(
+        files,
+        pendingAttachments.length
+      );
+      if (attachments.length > 0) {
+        setPendingAttachments((prev) => [...prev, ...attachments]);
+      }
+      if (errors.length > 0) {
+        setAttachmentErrors(errors);
+      }
+    },
+    [pendingAttachments.length]
+  );
+
+  const handleFileInputChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = event.currentTarget.files;
+    if (files && files.length > 0) {
+      void addFiles(files);
+    }
+    event.currentTarget.value = "";
+  };
+
+  const handleTextareaPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = event.clipboardData?.items;
+    if (!items || items.length === 0) return;
+    const pastedFiles: File[] = [];
+    for (const item of Array.from(items)) {
+      if (item.kind === "file") {
+        const file = item.getAsFile();
+        if (file) pastedFiles.push(file);
+      }
+    }
+    if (pastedFiles.length > 0) {
+      event.preventDefault();
+      void addFiles(pastedFiles);
+    }
+  };
+
+  const handleComposerDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer?.types.includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    if (!isDraggingFiles) setIsDraggingFiles(true);
+  };
+
+  const handleComposerDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setIsDraggingFiles(false);
+    }
+  };
+
+  const handleComposerDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer?.files || event.dataTransfer.files.length === 0) {
+      return;
+    }
+    event.preventDefault();
+    setIsDraggingFiles(false);
+    void addFiles(event.dataTransfer.files);
+  };
+
+  const handleToggleWorkspaceDoc = useCallback(
+    (attachment: AgentAttachment, alreadyAttached: boolean) => {
+      setAttachmentErrors([]);
+      setPendingAttachments((prev) =>
+        alreadyAttached
+          ? prev.filter(
+              (item) => !(item.kind === "doc" && item.docId === attachment.docId)
+            )
+          : [...prev, attachment]
+      );
+    },
+    []
+  );
+
   const handleFormSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const promptText = input.trim();
-    if (!promptText || isStreaming) return;
+    if ((!promptText && pendingAttachments.length === 0) || isStreaming) return;
+    const toSend = pendingAttachments;
     setInput("");
-    void sendMessage(promptText);
+    setPendingAttachments([]);
+    setAttachmentErrors([]);
+    void sendMessage(promptText, toSend);
   };
 
   // IME-safe Enter-to-submit per `ime-safe-enter-submit` guidance
@@ -480,6 +590,12 @@ export function AgentChatHome() {
                             </div>
                           )}
 
+                          {/* Attached Inline Images, Files & Workspace Docs */}
+                          <MessageAttachmentList
+                            attachments={message.attachments}
+                            isUser={isUser}
+                          />
+
                           {/* Message Content */}
                           {message.content ? (
                             <div className="whitespace-pre-wrap leading-relaxed">
@@ -645,7 +761,38 @@ export function AgentChatHome() {
               <label htmlFor={promptInputId} className="sr-only">
                 Message {activeAgent.username.trim() || "Hermes"} Agent
               </label>
-              <div className="rounded-xl border border-border bg-canvas p-2.5 shadow-sm focus-within:border-primary">
+              <div
+                onDragOver={handleComposerDragOver}
+                onDragLeave={handleComposerDragLeave}
+                onDrop={handleComposerDrop}
+                className={`rounded-xl border bg-canvas p-2.5 shadow-sm transition-colors focus-within:border-primary ${
+                  isDraggingFiles
+                    ? "border-primary bg-primary/5 ring-2 ring-primary/20"
+                    : "border-border"
+                }`}
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept={FILE_INPUT_ACCEPT}
+                  onChange={handleFileInputChange}
+                  className="sr-only"
+                  aria-hidden="true"
+                  tabIndex={-1}
+                />
+
+                <ComposerAttachmentBar
+                  attachments={pendingAttachments}
+                  errors={attachmentErrors}
+                  onRemove={(id) =>
+                    setPendingAttachments((prev) =>
+                      prev.filter((att) => att.id !== id)
+                    )
+                  }
+                  onDismissErrors={() => setAttachmentErrors([])}
+                />
+
                 <textarea
                   id={promptInputId}
                   name="prompt"
@@ -653,13 +800,31 @@ export function AgentChatHome() {
                   value={input}
                   onChange={(e) => setInput(e.currentTarget.value)}
                   onKeyDown={handleTextareaKeyDown}
-                  placeholder={`Ask ${activeAgent.username.trim() || "Hermes"} anything, run a task, or analyze your workspace… (Enter to send, Shift+Enter for newline)`}
+                  onPaste={handleTextareaPaste}
+                  placeholder={`Ask ${activeAgent.username.trim() || "Hermes"} anything, drop files, or paste images… (Enter to send, Shift+Enter for newline)`}
                   className="chat-composer-textarea resize-none border-0 bg-transparent text-sm text-foreground placeholder:text-muted focus:outline-none"
                 />
 
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
-                  {/* Left Composer Controls: Agent selector + Context pill */}
+                  {/* Left Composer Controls: Attach files/docs + Agent selector + Context pill */}
                   <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      aria-label="Attach files or images"
+                      title="Attach files or images"
+                      className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-surface px-2 text-[11px] font-medium text-muted transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+                    >
+                      <Icon name="paperclip" className="size-3.5" />
+                      <span>Attach</span>
+                    </button>
+
+                    <WorkspaceDocPickerButton
+                      attachedDocIds={attachedDocIds}
+                      attachmentCount={pendingAttachments.length}
+                      onToggleDoc={handleToggleWorkspaceDoc}
+                    />
+
                     <div className="flex items-center gap-1">
                       <label htmlFor={agentSelectId} className="sr-only">
                         Active Agent
@@ -717,7 +882,9 @@ export function AgentChatHome() {
                     ) : (
                       <button
                         type="submit"
-                        disabled={!input.trim()}
+                        disabled={
+                          !input.trim() && pendingAttachments.length === 0
+                        }
                         className="primary inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-40"
                       >
                         <Icon name="send" className="size-3.5" />

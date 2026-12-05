@@ -14,6 +14,7 @@ import { createId, getWorkspaceInsights } from "./docs-utils";
 import { useFinance } from "./finance-store";
 import { accountDisplayName } from "./finance-utils";
 import {
+  type AgentAttachment,
   type AgentChatMessage,
   type AgentChatSession,
   type AgentToolStep,
@@ -22,6 +23,7 @@ import {
   type HermesAgentConfig,
   type HermesAgentProfile,
   type HermesApprovalChoice,
+  type HermesTurnMessage,
   normalizeAgentProfiles,
   normalizeHermesConfig,
   sendHermesTurn,
@@ -114,7 +116,10 @@ interface AgentContextValue {
     status: "idle" | "checking" | "connected" | "offline";
     detail?: string;
   }) => void;
-  sendMessage: (promptText: string) => Promise<void>;
+  sendMessage: (
+    promptText: string,
+    attachments?: AgentAttachment[]
+  ) => Promise<void>;
   stopRun: (targetRunId?: string) => Promise<void>;
   approveRun: (
     runId: string,
@@ -504,9 +509,11 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
   );
 
   const sendMessage = useCallback(
-    async (promptText: string) => {
+    async (promptText: string, attachments?: AgentAttachment[]) => {
       const trimmed = promptText.trim();
-      if (!trimmed || isStreaming) return;
+      const validAttachments =
+        attachments && attachments.length > 0 ? attachments : undefined;
+      if ((!trimmed && !validAttachments) || isStreaming) return;
 
       const sessionId = activeSession.id;
       const sessionKey = activeSession.sessionKey;
@@ -517,6 +524,7 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
         role: "user",
         content: trimmed,
         createdAt: now,
+        ...(validAttachments ? { attachments: validAttachments } : {}),
         status: "done",
       };
 
@@ -534,8 +542,15 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
       };
 
       const isFirstMessage = activeSession.messages.length === 0;
+      const titleSeed =
+        trimmed ||
+        (validAttachments
+          ? validAttachments.length === 1
+            ? validAttachments[0].name
+            : `${validAttachments[0].name} (+${validAttachments.length - 1})`
+          : "Agent Session");
       const nextTitle = isFirstMessage
-        ? trimmed.slice(0, 44) + (trimmed.length > 44 ? "…" : "")
+        ? titleSeed.slice(0, 44) + (titleSeed.length > 44 ? "…" : "")
         : activeSession.title;
 
       updateSession(sessionId, (session) => ({
@@ -552,10 +567,7 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
       const controller = new AbortController();
       abortControllerRef.current = controller;
 
-      const apiMessages: Array<{
-        role: "system" | "user" | "assistant";
-        content: string;
-      }> = [];
+      const apiMessages: HermesTurnMessage[] = [];
 
       const systemParts: string[] = [];
       if (config.systemPrompt.trim()) {
@@ -573,12 +585,22 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
 
       for (const m of activeSession.messages) {
         if (m.role === "user" || m.role === "assistant") {
-          if (m.content.trim()) {
-            apiMessages.push({ role: m.role, content: m.content });
+          const hasText = Boolean(m.content.trim());
+          const hasAttachments = Boolean(m.attachments && m.attachments.length > 0);
+          if (hasText || hasAttachments) {
+            apiMessages.push({
+              role: m.role,
+              content: m.content,
+              ...(hasAttachments ? { attachments: m.attachments } : {}),
+            });
           }
         }
       }
-      apiMessages.push({ role: "user", content: trimmed });
+      apiMessages.push({
+        role: "user",
+        content: trimmed,
+        ...(validAttachments ? { attachments: validAttachments } : {}),
+      });
 
       try {
         await sendHermesTurn({

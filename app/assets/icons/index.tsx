@@ -30,6 +30,7 @@ import minimizeSvg from "./minimize.svg";
 import monitorSvg from "./monitor.svg";
 import moonSvg from "./moon.svg";
 import panelRightSvg from "./panel-right.svg";
+import paperclipSvg from "./paperclip.svg";
 import plusSvg from "./plus.svg";
 import repeatSvg from "./repeat.svg";
 import restoreSvg from "./restore.svg";
@@ -90,6 +91,7 @@ const ICONS = {
   monitor: assetUrl(monitorSvg),
   moon: assetUrl(moonSvg),
   "panel-right": assetUrl(panelRightSvg),
+  paperclip: assetUrl(paperclipSvg),
   plus: assetUrl(plusSvg),
   repeat: assetUrl(repeatSvg),
   restore: assetUrl(restoreSvg),
