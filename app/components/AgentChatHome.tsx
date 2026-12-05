@@ -58,7 +58,6 @@ export function AgentChatHome() {
   const baseId = useId();
   const promptInputId = `${baseId}-prompt`;
   const agentSelectId = `${baseId}-agent-select`;
-  const endpointSelectId = `${baseId}-endpoint-select`;
   const sessionSelectId = `${baseId}-session-select`;
   const jobNameInputId = `${baseId}-job-name`;
   const jobPromptInputId = `${baseId}-job-prompt`;
@@ -650,6 +649,7 @@ export function AgentChatHome() {
                 <textarea
                   id={promptInputId}
                   name="prompt"
+                  data-agent-composer="home"
                   value={input}
                   onChange={(e) => setInput(e.currentTarget.value)}
                   onKeyDown={handleTextareaKeyDown}
@@ -658,7 +658,7 @@ export function AgentChatHome() {
                 />
 
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2">
-                  {/* Left Composer Controls: Agent selector + Endpoint selector + Workspace Context pill */}
+                  {/* Left Composer Controls: Agent selector + Context pill */}
                   <div className="flex flex-wrap items-center gap-2">
                     <div className="flex items-center gap-1">
                       <label htmlFor={agentSelectId} className="sr-only">
@@ -681,27 +681,6 @@ export function AgentChatHome() {
                       </select>
                     </div>
 
-                    <div className="flex items-center gap-1">
-                      <label htmlFor={endpointSelectId} className="sr-only">
-                        Hermes API Endpoint
-                      </label>
-                      <select
-                        id={endpointSelectId}
-                        value={config.endpointMode}
-                        onChange={(e) =>
-                          updateConfig({
-                            endpointMode: e.currentTarget
-                              .value as HermesEndpointMode,
-                          })
-                        }
-                        className="h-7 rounded-md border border-border bg-surface px-2 font-mono text-[11px] text-foreground focus-visible:outline-2 focus-visible:outline-primary"
-                      >
-                        <option value="chat">POST /v1/chat/completions</option>
-                        <option value="runs">POST /v1/runs</option>
-                        <option value="responses">POST /v1/responses</option>
-                      </select>
-                    </div>
-
                     <button
                       type="button"
                       aria-pressed={config.includeWorkspaceContext}
@@ -718,7 +697,7 @@ export function AgentChatHome() {
                       }`}
                     >
                       <span>
-                        Workspace context:{" "}
+                        Context:{" "}
                         {config.includeWorkspaceContext ? "On" : "Off"}
                       </span>
                     </button>

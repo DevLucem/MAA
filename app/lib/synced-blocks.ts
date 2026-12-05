@@ -4,9 +4,7 @@ import {
   duplicateBlocksWithFreshIds,
 } from "./docs-storage";
 import {
-  areRoutineConfigsEqual,
   type BlockType,
-  cloneRoutineConfig,
   createId,
   type Doc,
   type DocBlock,
@@ -161,7 +159,6 @@ function cloneColumnChildrenWithFreshIds(blocks: DocBlock[]): DocBlock[] {
       ...(block.linkedDocId ? { linkedDocId: block.linkedDocId } : {}),
       ...(block.url ? { url: block.url } : {}),
       ...(block.todoEmbed ? { todoEmbed: { ...block.todoEmbed } } : {}),
-      ...(block.routine ? { routine: cloneRoutineConfig(block.routine) } : {}),
     };
     if (block.type === "columns" && Array.isArray(block.columns)) {
       next.columns = block.columns.map(cloneColumnChildrenWithFreshIds);
@@ -188,9 +185,6 @@ export function createSyncedBlockInstance(
     ...(template.linkedDocId ? { linkedDocId: template.linkedDocId } : {}),
     ...(template.url ? { url: template.url } : {}),
     ...(template.todoEmbed ? { todoEmbed: { ...template.todoEmbed } } : {}),
-    ...(template.routine
-      ? { routine: cloneRoutineConfig(template.routine) }
-      : {}),
   };
 
   if (template.type === "columns" && Array.isArray(template.columns)) {
@@ -216,8 +210,7 @@ export function areSyncedPayloadsEqual(a: DocBlock, b: DocBlock): boolean {
     (a.todoEmbed?.sectionId ?? "") !== (b.todoEmbed?.sectionId ?? "") ||
     (a.todoEmbed?.range ?? "") !== (b.todoEmbed?.range ?? "") ||
     (a.todoEmbed?.layout ?? "") !== (b.todoEmbed?.layout ?? "") ||
-    Boolean(a.todoEmbed?.fullWidth) !== Boolean(b.todoEmbed?.fullWidth) ||
-    !areRoutineConfigsEqual(a.routine, b.routine)
+    Boolean(a.todoEmbed?.fullWidth) !== Boolean(b.todoEmbed?.fullWidth)
   ) {
     return false;
   }
@@ -258,9 +251,6 @@ function applyColumnChildPayload(
       ...(tplItem.linkedDocId ? { linkedDocId: tplItem.linkedDocId } : {}),
       ...(tplItem.url ? { url: tplItem.url } : {}),
       ...(tplItem.todoEmbed ? { todoEmbed: { ...tplItem.todoEmbed } } : {}),
-      ...(tplItem.routine
-        ? { routine: cloneRoutineConfig(tplItem.routine) }
-        : {}),
     };
     if (tplItem.type === "columns" && Array.isArray(tplItem.columns)) {
       synced.columns = tplItem.columns.map((nestedCol, nestedIdx) =>
@@ -291,9 +281,6 @@ export function applySyncedPayload(
     ...(template.linkedDocId ? { linkedDocId: template.linkedDocId } : {}),
     ...(template.url ? { url: template.url } : {}),
     ...(template.todoEmbed ? { todoEmbed: { ...template.todoEmbed } } : {}),
-    ...(template.routine
-      ? { routine: cloneRoutineConfig(template.routine) }
-      : {}),
   };
 
   if (template.type === "columns" && Array.isArray(template.columns)) {
@@ -662,9 +649,6 @@ function summarizeBlockPreview(
     }
     case "todo-embed": {
       return `${htmlToPlainText(block.content).trim() || "Embedded tasks"} (Tasks)`;
-    }
-    case "routine": {
-      return `${htmlToPlainText(block.content).trim() || "Routine"} (Routine)`;
     }
     case "divider":
       return "Divider";

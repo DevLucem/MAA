@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useId, useMemo, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Icon } from "../assets/icons";
 import {
   buildFinanceAccountHref,
@@ -13,14 +14,31 @@ import { useFinance } from "../lib/finance-store";
 import {
   accountDisplayName,
   buildAccountTree,
+  collectAccountSubtree,
   type FinanceAccount,
   getAccountAncestors,
 } from "../lib/finance-utils";
 import { updateUiPrefs, useUiPrefs } from "../lib/ui-prefs";
 import { ItemIcon } from "./ItemIcon";
+import {
+  type MoveTreeTarget,
+  useSidebarTreeDrag,
+} from "./sidebar/useSidebarTreeDrag";
 
 function getRowIndent(level: number): string {
   return `${1 + level * 0.75}rem`;
+}
+
+function getDropRowClass(
+  itemId: string,
+  dropTarget: MoveTreeTarget | null
+): string {
+  if (!dropTarget || dropTarget.type !== "item" || dropTarget.targetId !== itemId) {
+    return "";
+  }
+  if (dropTarget.placement === "before") return "border-t-2 border-primary";
+  if (dropTarget.placement === "after") return "border-b-2 border-primary";
+  return "bg-secondary ring-2 ring-primary";
 }
 
 interface AccountTreeNodeProps {
@@ -30,8 +48,22 @@ interface AccountTreeNodeProps {
   pathname: string;
   collapsedIds: Set<string>;
   txCountByAccount: Map<string, number>;
+  draggedId: string | null;
+  dropTarget: MoveTreeTarget | null;
+  grabbedId: string | null;
   onToggle: (id: string) => void;
   onNewTransaction: (accountId: string) => void;
+  onStartPointerDrag: (
+    accountId: string,
+    event: React.PointerEvent<HTMLElement>,
+    fromHandle: boolean
+  ) => void;
+  onRegisterHandleRef: (id: string, el: HTMLButtonElement | null) => void;
+  onHandleKeyDown: (
+    account: FinanceAccount,
+    event: React.KeyboardEvent<HTMLButtonElement>
+  ) => void;
+  onHandleBlur: (accountId: string) => void;
   onNavigate?: () => void;
 }
 
@@ -42,10 +74,18 @@ function AccountTreeNode({
   pathname,
   collapsedIds,
   txCountByAccount,
+  draggedId,
+  dropTarget,
+  grabbedId,
   onToggle,
   onNewTransaction,
+  onStartPointerDrag,
+  onRegisterHandleRef,
+  onHandleKeyDown,
+  onHandleBlur,
   onNavigate,
 }: AccountTreeNodeProps) {
+  const handleRef = useRef<HTMLButtonElement>(null);
   const children = childrenByParent.get(account.id) ?? [];
   const hasChildren = children.length > 0;
   const isExpanded = !collapsedIds.has(account.id);
@@ -53,15 +93,26 @@ function AccountTreeNode({
   const isActive = extractFinanceAccountIdFromPathname(pathname) === account.id;
   const name = accountDisplayName(account);
   const txCount = txCountByAccount.get(account.id) ?? 0;
+  const isBeingDragged = draggedId === account.id;
+  const isGrabbed = grabbedId === account.id;
+
+  useEffect(() => {
+    onRegisterHandleRef(account.id, handleRef.current);
+    return () => onRegisterHandleRef(account.id, null);
+  }, [account.id, onRegisterHandleRef]);
 
   return (
     <li>
       <div
+        data-tree-drop-id={account.id}
+        onPointerDown={(e) => onStartPointerDrag(account.id, e, false)}
         className={`group flex items-center gap-0.5 rounded-md pe-1 transition-colors ${
           isActive
             ? "bg-secondary font-medium text-foreground"
             : "text-muted hover:bg-secondary/70 hover:text-foreground"
-        }`}
+        } ${isBeingDragged ? "opacity-50" : ""} ${
+          isGrabbed ? "ring-2 ring-primary" : ""
+        } ${getDropRowClass(account.id, dropTarget)}`}
         style={{ paddingInlineStart: getRowIndent(depth) }}
       >
         {hasChildren ? (
@@ -85,6 +136,7 @@ function AccountTreeNode({
 
         <Link
           href={href}
+          draggable={false}
           onClick={onNavigate}
           aria-current={isActive ? "page" : undefined}
           className="flex min-w-0 flex-1 items-center gap-1.5 rounded py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-primary"
@@ -114,6 +166,27 @@ function AccountTreeNode({
         )}
 
         <button
+          ref={handleRef}
+          type="button"
+          aria-label={`Reorder or nest ${name}`}
+          aria-pressed={isGrabbed}
+          title="Drag to reorder or nest"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            onStartPointerDrag(account.id, e, true);
+          }}
+          onKeyDown={(e) => onHandleKeyDown(account, e)}
+          onBlur={() => onHandleBlur(account.id)}
+          className={`doc-drag-handle inline-flex size-6 shrink-0 cursor-grab items-center justify-center rounded text-muted transition-opacity hover:bg-secondary hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-primary active:cursor-grabbing ${
+            isGrabbed
+              ? "opacity-100 text-primary"
+              : "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+          }`}
+        >
+          <Icon name="grip" className="size-3.5" />
+        </button>
+
+        <button
           type="button"
           aria-label={`New transaction in ${name}`}
           title="New transaction"
@@ -135,8 +208,15 @@ function AccountTreeNode({
               pathname={pathname}
               collapsedIds={collapsedIds}
               txCountByAccount={txCountByAccount}
+              draggedId={draggedId}
+              dropTarget={dropTarget}
+              grabbedId={grabbedId}
               onToggle={onToggle}
               onNewTransaction={onNewTransaction}
+              onStartPointerDrag={onStartPointerDrag}
+              onRegisterHandleRef={onRegisterHandleRef}
+              onHandleKeyDown={onHandleKeyDown}
+              onHandleBlur={onHandleBlur}
               onNavigate={onNavigate}
             />
           ))}
@@ -146,24 +226,31 @@ function AccountTreeNode({
   );
 }
 
-/** Collapsible Finance navigation section with nested accounts, mirroring the Docs section. */
+/** Collapsible Finance navigation section with nested accounts and drag-and-drop reordering/nesting. */
 export function FinanceSidebar({ onNavigate }: { onNavigate?: () => void }) {
   const listId = useId();
+  const navRef = useRef<HTMLElement>(null);
   const pathname = usePathname();
   const router = useRouter();
-  const { accounts, transactions, createAccount, openTransactionDialog } =
-    useFinance();
+  const {
+    accounts,
+    transactions,
+    createAccount,
+    moveAccount,
+    openTransactionDialog,
+  } = useFinance();
 
   const uiPrefs = useUiPrefs();
   const expanded = uiPrefs.financeSectionExpanded ?? true;
   const collapsedIds = useMemo(
     () => new Set(uiPrefs.financeCollapsedIds ?? []),
-    [uiPrefs.financeCollapsedIds],
+    [uiPrefs.financeCollapsedIds]
   );
   const [userClosedOnPath, setUserClosedOnPath] = useState<{
     path: string;
     ids: Set<string>;
   }>({ path: "", ids: new Set() });
+  const [announcement, setAnnouncement] = useState("");
 
   const isOverview = pathname === "/finance";
   const activeAccountId = extractFinanceAccountIdFromPathname(pathname);
@@ -199,6 +286,51 @@ export function FinanceSidebar({ onNavigate }: { onNavigate?: () => void }) {
     return changed ? next : collapsedIds;
   }, [accounts, activeAccountId, collapsedIds, pathname, userClosedOnPath]);
 
+  const announce = useCallback((message: string) => {
+    setAnnouncement("");
+    requestAnimationFrame(() => setAnnouncement(message));
+  }, []);
+
+  const expandAccountBranch = useCallback((id: string) => {
+    updateUiPrefs((prev) => {
+      const next = new Set(prev.financeCollapsedIds ?? []);
+      next.delete(id);
+      return {
+        ...prev,
+        financeSectionExpanded: true,
+        financeCollapsedIds: Array.from(next),
+      };
+    });
+  }, []);
+
+  const isAccountDescendant = useCallback(
+    (candidateId: string, ancestorId: string) =>
+      collectAccountSubtree(accounts, ancestorId).has(candidateId),
+    [accounts]
+  );
+
+  const {
+    draggedId,
+    dropTarget,
+    grabbedId,
+    registerHandleRef,
+    handleStartPointerDrag,
+    handleKeyboardReorder,
+    handleHandleBlur,
+    handleNavClickCapture,
+  } = useSidebarTreeDrag({
+    items: accounts,
+    roots,
+    childrenByParent,
+    navRef,
+    rootLabel: "Finance",
+    getLabel: accountDisplayName,
+    isDescendant: isAccountDescendant,
+    moveItem: moveAccount,
+    onExpandItem: expandAccountBranch,
+    announce,
+  });
+
   const handleToggle = (id: string) => {
     const nextCollapsed = !effectiveCollapsedIds.has(id);
     updateUiPrefs((prev) => {
@@ -230,7 +362,12 @@ export function FinanceSidebar({ onNavigate }: { onNavigate?: () => void }) {
   };
 
   return (
-    <nav aria-label="Finance" className="px-3 pb-3">
+    <nav
+      ref={navRef}
+      aria-label="Finance"
+      onClickCapture={handleNavClickCapture}
+      className="px-3 pb-3"
+    >
       <div
         className={`flex items-center gap-1 rounded-md px-1 py-1 transition-colors ${
           isOverview ? "bg-secondary" : ""
@@ -276,6 +413,18 @@ export function FinanceSidebar({ onNavigate }: { onNavigate?: () => void }) {
 
       {expanded && (
         <ul id={listId} className="mt-1 space-y-0.5">
+          {draggedId && (
+            <li
+              data-tree-root-top
+              aria-hidden="true"
+              className={`h-2 rounded-sm transition-colors ${
+                dropTarget?.type === "root" && dropTarget.position === "start"
+                  ? "border-t-2 border-primary bg-primary/10"
+                  : ""
+              }`}
+            />
+          )}
+
           {roots.length === 0 ? (
             <li className="ps-10 pe-3 py-1.5 text-xs text-muted">
               No accounts yet
@@ -290,14 +439,37 @@ export function FinanceSidebar({ onNavigate }: { onNavigate?: () => void }) {
                 pathname={pathname}
                 collapsedIds={effectiveCollapsedIds}
                 txCountByAccount={txCountByAccount}
+                draggedId={draggedId}
+                dropTarget={dropTarget}
+                grabbedId={grabbedId}
                 onToggle={handleToggle}
                 onNewTransaction={handleNewTransaction}
+                onStartPointerDrag={handleStartPointerDrag}
+                onRegisterHandleRef={registerHandleRef}
+                onHandleKeyDown={handleKeyboardReorder}
+                onHandleBlur={handleHandleBlur}
                 onNavigate={onNavigate}
               />
             ))
           )}
+
+          {draggedId && (
+            <li
+              data-tree-root-bottom
+              aria-hidden="true"
+              className={`h-3 rounded-sm transition-colors ${
+                dropTarget?.type === "root" && dropTarget.position === "end"
+                  ? "border-b-2 border-primary bg-primary/10"
+                  : ""
+              }`}
+            />
+          )}
         </ul>
       )}
+
+      <span role="status" aria-live="polite" className="sr-only">
+        {announcement}
+      </span>
     </nav>
   );
 }

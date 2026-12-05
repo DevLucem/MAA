@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import Script from "next/script";
 import { AppShell } from "./components/AppShell";
 import "./globals.css";
 import "./notion.css";
@@ -15,12 +16,40 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "MAA",
-  description: "Next.js application with sidebar, toolbar, and content layout",
+  applicationName: "MAA",
+  title: {
+    default: "MAA",
+    template: "%s · MAA",
+  },
+  description:
+    "Personal workspace for docs, tasks, finances, and Hermes AI agent.",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "MAA",
+  },
+  formatDetection: {
+    telephone: false,
+  },
+  icons: {
+    icon: [
+      { url: "/icons/icon-192x192.png", sizes: "192x192", type: "image/png" },
+      { url: "/icons/icon-512x512.png", sizes: "512x512", type: "image/png" },
+      { url: "/icons/icon.svg", type: "image/svg+xml" },
+    ],
+    apple: [
+      { url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
+    ],
+  },
 };
 
 export const viewport: Viewport = {
   colorScheme: "light dark",
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#0f0f11" },
+  ],
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -30,14 +59,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       suppressHydrationWarning
       className={`${geistSans.variable} ${geistMono.variable} antialiased`}
     >
-      <head>
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `try{var s=localStorage.getItem("color-scheme");if(s==="light"||s==="dark"){document.documentElement.dataset.theme=s;}else{delete document.documentElement.dataset.theme;}var m=document.querySelectorAll('meta[name="color-scheme"]');for(var i=0;i<m.length;i++){m[i].content=s??"light dark";}}catch(e){}`,
-          }}
-        />
-      </head>
       <body className="bg-canvas text-foreground font-sans">
+        <Script src="/theme-init.js" strategy="beforeInteractive" />
         <AppShell>{children}</AppShell>
       </body>
     </html>

@@ -1,10 +1,28 @@
 import { connection } from "next/server";
 import { readOrSeedServerStore } from "@/app/lib/server-store";
 
-export async function GET() {
+export async function GET(request: Request) {
   await connection();
+  const url = new URL(request.url);
+  const metaOnly = url.searchParams.get("meta") === "1";
+
   try {
     const state = await readOrSeedServerStore();
+    if (metaOnly) {
+      return Response.json(
+        {
+          version: state.version,
+          domainVersions: state.domainVersions,
+          updatedAt: state.updatedAt,
+        },
+        {
+          headers: {
+            "Cache-Control": "no-store",
+          },
+        }
+      );
+    }
+
     return Response.json(state, {
       headers: {
         "Cache-Control": "no-store",

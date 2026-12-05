@@ -19,7 +19,6 @@ import {
   buildTodoProjectSlugHref,
   buildTodoTaskHref,
   extractEntityId,
-  extractTodoProjectIdFromPathname,
   formatSlugId,
 } from "../../lib/entity-urls";
 import { type TaskPatch, useTodos } from "../../lib/todos-store";
@@ -381,7 +380,7 @@ function TodoSlotDialogInner({
             onDismissToken={handleDismissToken}
             onSubmit={handleSubmit}
             onEscape={onClose}
-            placeholder="e.g., Deep Work 7am-9am every weekday"
+            placeholder="e.g., Deep Work 9-10a every day"
             className="text-sm font-medium"
           />
 
@@ -804,7 +803,7 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
   };
 
   const dueInfo = task.dueDate
-    ? formatTodoDueLabel(task.dueDate, task.dueTime, todayIso)
+    ? formatTodoDueLabel(task.dueDate, task.dueTime, todayIso, task.dueEndTime)
     : null;
 
   return (
@@ -1015,7 +1014,7 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
                 <ul className="divide-y divide-border/70 rounded-lg border border-border bg-canvas/60">
                   {subtasks.map((sub) => {
                     const subDue = sub.dueDate
-                      ? formatTodoDueLabel(sub.dueDate, sub.dueTime, todayIso)
+                      ? formatTodoDueLabel(sub.dueDate, sub.dueTime, todayIso, sub.dueEndTime)
                       : null;
                     return (
                       <li
@@ -1923,14 +1922,12 @@ export function TodoDialogsHost() {
     slotDialogRequest,
     activeTaskModalId,
     projectDialogRequest,
-    openQuickAdd,
     openTaskModal,
     closeTaskModal,
   } = useTodos();
 
   const isTodosRoute =
     pathname === "/todos" || pathname.startsWith("/todos/");
-  const activeProjectId = extractTodoProjectIdFromPathname(pathname);
 
   const rawTaskParam = searchParams.get("task");
   const urlTaskId = rawTaskParam ? extractEntityId(rawTaskParam) || null : null;
@@ -2008,40 +2005,6 @@ export function TodoDialogsHost() {
     activeTaskModalId !== null ||
     projectDialogRequest !== null ||
     settingsOpen;
-
-  useEffect(() => {
-    if (!isTodosRoute) return;
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
-        return;
-      }
-      if (event.key.toLowerCase() !== "q") return;
-      if (anyModalOpen || document.querySelector("dialog[open]")) return;
-
-      const target = event.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === "INPUT" ||
-          target.tagName === "TEXTAREA" ||
-          target.tagName === "SELECT" ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
-
-      event.preventDefault();
-      openQuickAdd(
-        activeProjectId
-          ? { defaultProjectId: activeProjectId }
-          : pathname === "/todos/inbox"
-            ? { defaultProjectId: null }
-            : {}
-      );
-    };
-
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [activeProjectId, anyModalOpen, isTodosRoute, openQuickAdd, pathname]);
 
   return (
     <>

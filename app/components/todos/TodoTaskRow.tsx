@@ -110,8 +110,8 @@ export function TodoTaskRow({
 
   const dueInfo = useMemo(() => {
     if (!task.dueDate) return null;
-    return formatTodoDueLabel(task.dueDate, task.dueTime, todayIso);
-  }, [task.dueDate, task.dueTime, todayIso]);
+    return formatTodoDueLabel(task.dueDate, task.dueTime, todayIso, task.dueEndTime);
+  }, [task.dueDate, task.dueEndTime, task.dueTime, todayIso]);
 
   const completedSubtaskCount = subtasks.filter((s) => s.completed).length;
   const commentCount = task.comments?.length ?? 0;
@@ -606,7 +606,7 @@ export function TodoTaskRow({
             <ul className="mt-2 space-y-1 border-s-2 border-border ps-3">
               {subtasks.map((sub) => {
                 const subDue = sub.dueDate
-                  ? formatTodoDueLabel(sub.dueDate, sub.dueTime, todayIso)
+                  ? formatTodoDueLabel(sub.dueDate, sub.dueTime, todayIso, sub.dueEndTime)
                   : null;
                 return (
                   <li key={sub.id} className="flex items-center gap-2 py-0.5">

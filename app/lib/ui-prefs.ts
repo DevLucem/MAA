@@ -8,9 +8,11 @@ export const UI_PREFS_STORAGE_KEY = "maa-ui-prefs-v1";
 export type UiTodoRange = "day" | "week" | "month";
 export type UiTodoLayout = "list" | "board";
 export type UiAgentWidgetMode = "closed" | "floating" | "sidebar";
+export type SidebarMenuId = "docs" | "finance" | "todos";
 
 export interface UiPrefs {
   desktopSidebarOpen?: boolean;
+  hiddenSidebarMenus?: SidebarMenuId[];
   docsSectionExpanded?: boolean;
   docsCollapsedIds?: string[];
   docsExpandedDbIds?: string[];
@@ -50,6 +52,17 @@ function normalizeUiPrefs(raw: unknown): UiPrefs {
 
   if (typeof obj.desktopSidebarOpen === "boolean") {
     prefs.desktopSidebarOpen = obj.desktopSidebarOpen;
+  }
+  if (Array.isArray(obj.hiddenSidebarMenus)) {
+    const valid = Array.from(
+      new Set(
+        obj.hiddenSidebarMenus.filter(
+          (item): item is SidebarMenuId =>
+            item === "docs" || item === "finance" || item === "todos"
+        )
+      )
+    );
+    if (valid.length > 0) prefs.hiddenSidebarMenus = valid;
   }
   if (typeof obj.docsSectionExpanded === "boolean") {
     prefs.docsSectionExpanded = obj.docsSectionExpanded;

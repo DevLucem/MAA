@@ -427,6 +427,7 @@ function MiniAgentChatPanel({ mode }: { mode: "floating" | "sidebar" }) {
           <textarea
             id={promptInputId}
             name="prompt"
+            data-agent-composer="companion"
             value={input}
             onChange={(e) => setInput(e.currentTarget.value)}
             onKeyDown={handleTextareaKeyDown}

@@ -23,7 +23,7 @@ export const DEFAULT_HERMES_CONFIG: HermesAgentConfig = {
   stream: true,
   systemPrompt:
     "You are Hermes, an autonomous AI agent integrated into the MAA workspace. Help the user with their documents, tasks, finances, and technical workflows concisely and accurately.",
-  includeWorkspaceContext: true,
+  includeWorkspaceContext: false,
 };
 
 export interface HermesAgentProfile extends HermesAgentConfig {
@@ -144,7 +144,7 @@ export function normalizeHermesConfig(raw: unknown): HermesAgentConfig {
     includeWorkspaceContext:
       typeof obj.includeWorkspaceContext === "boolean"
         ? obj.includeWorkspaceContext
-        : true,
+        : false,
   };
 }
 

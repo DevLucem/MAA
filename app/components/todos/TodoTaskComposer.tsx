@@ -95,6 +95,7 @@ export function TodoTaskComposer({
     task ? (task.dueDate ?? "") : defaultDueDate
   );
   const [dueTime, setDueTime] = useState<string>(task?.dueTime ?? "");
+  const [dueEndTime, setDueEndTime] = useState<string>(task?.dueEndTime ?? "");
   const [recurrence, setRecurrence] = useState<TodoRecurrence | undefined>(
     task?.recurrence
   );
@@ -149,6 +150,10 @@ export function TodoTaskComposer({
     !touchedFields.dueTime && parsedPreview?.dueTime
       ? parsedPreview.dueTime
       : dueTime;
+  const effectiveDueEndTime: string =
+    !touchedFields.dueTime && (parsedPreview?.dueTime || parsedPreview?.endTime)
+      ? (parsedPreview.endTime ?? "")
+      : dueEndTime;
   const effectiveRecurrence: TodoRecurrence | undefined =
     !touchedFields.recurrence && parsedPreview?.recurrence
       ? parsedPreview.recurrence
@@ -199,9 +204,10 @@ export function TodoTaskComposer({
     return formatTodoDueLabel(
       effectiveDueDate,
       effectiveDueTime || undefined,
-      todayIso
+      todayIso,
+      effectiveDueEndTime || undefined
     );
-  }, [effectiveDueDate, effectiveDueTime, todayIso]);
+  }, [effectiveDueDate, effectiveDueEndTime, effectiveDueTime, todayIso]);
 
   const handleToggleLabel = (rawName: string) => {
     const norm = normalizeLabelName(rawName);
@@ -233,6 +239,10 @@ export function TodoTaskComposer({
         priority: effectivePriority,
         dueDate: effectiveDueDate || undefined,
         dueTime: effectiveDueDate && effectiveDueTime ? effectiveDueTime : undefined,
+        dueEndTime:
+          effectiveDueDate && effectiveDueTime && effectiveDueEndTime
+            ? effectiveDueEndTime
+            : undefined,
         recurrence: effectiveRecurrence,
         labels: effectiveLabels,
       });
@@ -249,6 +259,10 @@ export function TodoTaskComposer({
       priority: effectivePriority,
       dueDate: effectiveDueDate || undefined,
       dueTime: effectiveDueDate && effectiveDueTime ? effectiveDueTime : undefined,
+      dueEndTime:
+        effectiveDueDate && effectiveDueTime && effectiveDueEndTime
+          ? effectiveDueEndTime
+          : undefined,
       recurrence: effectiveRecurrence,
       labels: effectiveLabels,
     });
@@ -285,7 +299,11 @@ export function TodoTaskComposer({
         delete updated.dueDate;
         changed = true;
       }
-      if (prev.dueTime && nextParsed?.dueTime !== parsedPreview?.dueTime) {
+      if (
+        prev.dueTime &&
+        (nextParsed?.dueTime !== parsedPreview?.dueTime ||
+          nextParsed?.endTime !== parsedPreview?.endTime)
+      ) {
         delete updated.dueTime;
         changed = true;
       }
@@ -546,6 +564,7 @@ export function TodoTaskComposer({
                       onClick={() => {
                         setDueDate("");
                         setDueTime("");
+                        setDueEndTime("");
                         setRecurrence(undefined);
                         setTouchedFields((p) => ({
                           ...p,
@@ -576,6 +595,7 @@ export function TodoTaskComposer({
                         setDueDate(val);
                         if (!val) {
                           setDueTime("");
+                          setDueEndTime("");
                           setRecurrence(undefined);
                           setTouchedFields((p) => ({
                             ...p,
@@ -596,6 +616,7 @@ export function TodoTaskComposer({
                       onChange={(e) => {
                         const val = e.target.value;
                         setDueTime(val);
+                        if (!val) setDueEndTime("");
                         if (val && !effectiveDueDate && todayIso) {
                           setDueDate(todayIso);
                           setTouchedFields((p) => ({
@@ -610,6 +631,22 @@ export function TodoTaskComposer({
                       className="h-8 w-24 rounded-md border border-border bg-surface px-1.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-primary"
                     />
                   </div>
+                  {effectiveDueTime && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-muted">End time</span>
+                      <input
+                        type="time"
+                        aria-label="Due end time"
+                        value={effectiveDueEndTime}
+                        onChange={(e) => {
+                          setDueTime(effectiveDueTime);
+                          setDueEndTime(e.target.value);
+                          setTouchedFields((p) => ({ ...p, dueTime: true }));
+                        }}
+                        className="h-7 w-24 rounded-md border border-border bg-surface px-1.5 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+                      />
+                    </div>
+                  )}
 
                   <TodoRecurrenceControl
                     value={effectiveRecurrence}

@@ -9,15 +9,12 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  type ImportMode,
-  prepareFinanceImport,
-  type WorkspaceFinanceExport,
-} from "./docs-transfer";
+import type { WorkspaceFinanceExport } from "./docs-transfer";
 import {
   type AccountExportBundle,
   prepareAccountImport,
 } from "./entity-transfer";
+import type { MoveTreeTarget } from "../components/sidebar/useSidebarTreeDrag";
 import { createId } from "./docs-utils";
 import {
   buildTransaction,
@@ -89,6 +86,7 @@ interface FinanceContextValue {
   getAnyAccount: (id: string) => FinanceAccount | undefined;
   createAccount: (parentId?: string) => FinanceAccount;
   updateAccount: (id: string, patch: AccountPatch) => void;
+  moveAccount: (accountId: string, target: MoveTreeTarget) => boolean;
   moveAccountToTrash: (id: string) => void;
   restoreAccounts: (ids: string[]) => number;
   /** Permanently removes accounts, their sub-accounts, and all their transactions. */
@@ -103,14 +101,6 @@ interface FinanceContextValue {
   openTransactionDialog: (request: TransactionDialogRequest) => void;
   closeTransactionDialog: () => void;
   getExportSnapshot: () => WorkspaceFinanceExport;
-  importFinance: (
-    data: WorkspaceFinanceExport,
-    mode: ImportMode
-  ) => {
-    accountsCount: number;
-    transactionsCount: number;
-    recurringCount: number;
-  };
   importAccount: (bundle: AccountExportBundle) => {
     rootAccount: FinanceAccount | null;
     accountsCount: number;
@@ -335,6 +325,56 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     );
   }, []);
 
+  const moveAccount = useCallback(
+    (accountId: string, target: MoveTreeTarget): boolean => {
+      const source = allById.get(accountId);
+      if (!source || source.trashedAt) return false;
+
+      let nextParentId: string | undefined;
+      if (target.type === "root") {
+        nextParentId = undefined;
+      } else {
+        const targetAcc = allById.get(target.targetId);
+        if (!targetAcc || targetAcc.trashedAt) return false;
+        const subtree = collectAccountSubtree(allAccounts, accountId);
+        if (subtree.has(target.targetId)) return false;
+        nextParentId =
+          target.placement === "inside" ? targetAcc.id : targetAcc.parentId;
+      }
+
+      setAllAccounts((prev) => {
+        const moving = prev.find((a) => a.id === accountId);
+        if (!moving) return prev;
+        const updated: FinanceAccount = nextParentId
+          ? { ...moving, parentId: nextParentId }
+          : (() => {
+              const { parentId: _p, ...rest } = moving;
+              void _p;
+              return rest;
+            })();
+
+        const without = prev.filter((a) => a.id !== accountId);
+        if (target.type === "root") {
+          return target.position === "start"
+            ? [updated, ...without]
+            : [...without, updated];
+        }
+        if (target.placement === "inside") {
+          return [...without, updated];
+        }
+        const targetIdx = without.findIndex((a) => a.id === target.targetId);
+        if (targetIdx === -1) return [...without, updated];
+        const insertIdx =
+          target.placement === "before" ? targetIdx : targetIdx + 1;
+        const next = [...without];
+        next.splice(insertIdx, 0, updated);
+        return next;
+      });
+      return true;
+    },
+    [allAccounts, allById]
+  );
+
   const moveAccountToTrash = useCallback((id: string) => {
     const now = new Date().toISOString();
     setAllAccounts((prev) =>
@@ -536,35 +576,6 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     [allAccounts, allTransactions, allRecurring, lastCurrency, includeSubAccounts]
   );
 
-  const importFinance = useCallback(
-    (data: WorkspaceFinanceExport, mode: ImportMode) => {
-      const next = prepareFinanceImport(
-        {
-          accounts: allAccounts,
-          transactions: allTransactions,
-          recurring: allRecurring,
-          lastCurrency,
-          includeSubAccounts,
-        },
-        data,
-        mode
-      );
-
-      setAllAccounts(next.accounts);
-      setAllTransactions(next.transactions);
-      setAllRecurring(next.recurring);
-      setLastCurrency(next.lastCurrency);
-      setIncludeSubAccounts(next.includeSubAccounts);
-
-      return {
-        accountsCount: data.accounts.length,
-        transactionsCount: data.transactions.length,
-        recurringCount: data.recurring.length,
-      };
-    },
-    [allAccounts, allTransactions, allRecurring, lastCurrency, includeSubAccounts]
-  );
-
   const importAccount = useCallback(
     (bundle: AccountExportBundle) => {
       const next = prepareAccountImport(
@@ -617,6 +628,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       getAnyAccount,
       createAccount,
       updateAccount,
+      moveAccount,
       moveAccountToTrash,
       restoreAccounts,
       permanentlyDeleteAccounts,
@@ -627,7 +639,6 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       openTransactionDialog,
       closeTransactionDialog,
       getExportSnapshot,
-      importFinance,
       importAccount,
     }),
     [
@@ -653,6 +664,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       getAnyAccount,
       createAccount,
       updateAccount,
+      moveAccount,
       moveAccountToTrash,
       restoreAccounts,
       permanentlyDeleteAccounts,
@@ -663,7 +675,6 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       openTransactionDialog,
       closeTransactionDialog,
       getExportSnapshot,
-      importFinance,
       importAccount,
     ]
   );

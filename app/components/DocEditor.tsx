@@ -20,7 +20,6 @@ import {
   type DocBlock,
   htmlToPlainText,
   resolveCoverBackground,
-  type RoutineConfig,
   type TodoEmbedConfig,
 } from "../lib/docs-utils";
 import {
@@ -59,6 +58,7 @@ import {
   moveBlockInTree,
   mutateBlockListTree,
   placeCaretAtEnd,
+  placeCaretAtTextOffset,
 } from "./editor/block-tree";
 import { SLASH_COMMANDS } from "./editor/editor-constants";
 
@@ -408,24 +408,6 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
     [doc, updateDoc]
   );
 
-  const handleUpdateRoutine = useCallback(
-    (blockId: string, routine: RoutineConfig, label?: string) => {
-      if (!doc) return;
-      updateDoc(doc.id, {
-        blocks: mapBlocksTree(doc.blocks, (b) =>
-          b.id === blockId
-            ? {
-                ...b,
-                routine,
-                ...(label !== undefined ? { content: label } : {}),
-              }
-            : b
-        ),
-      });
-    },
-    [doc, updateDoc]
-  );
-
   const handleIndentBlock = useCallback(
     (blockId: string, delta: 1 | -1) => {
       if (!doc) return;
@@ -609,24 +591,6 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
                 id: b.id,
                 type: "todo-embed",
                 content: "",
-                ...(b.syncGroupId ? { syncGroupId: b.syncGroupId } : {}),
-              }
-            : b
-        );
-        updateDoc(doc.id, { blocks: updatedBlocks });
-        setSlashState(null);
-        setBlockMenu(null);
-        return;
-      }
-
-      if (type === "routine") {
-        const updatedBlocks = mapBlocksTree(doc.blocks, (b) =>
-          b.id === blockId
-            ? {
-                id: b.id,
-                type: "routine",
-                content: "Routine",
-                routine: { items: [] },
                 ...(b.syncGroupId ? { syncGroupId: b.syncGroupId } : {}),
               }
             : b
@@ -822,7 +786,6 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
           created.type !== "divider" &&
           created.type !== "database" &&
           created.type !== "todo-embed" &&
-          created.type !== "routine" &&
           created.type !== "columns"
         ) {
           pendingFocusIdRef.current = created.id;
@@ -914,6 +877,81 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
     [announce, doc, unsyncBlock]
   );
 
+  const handleMergeWithPrevious = useCallback(
+    (blockId: string, currentContent: string): boolean => {
+      if (!doc) return false;
+      const parentList = findBlockParentList(doc.blocks, blockId);
+      if (!parentList) return false;
+      const idx = parentList.findIndex((b) => b.id === blockId);
+      if (idx <= 0) return false;
+
+      const currentBlock = parentList[idx];
+      const prevBlock = parentList[idx - 1];
+      const NON_TEXT_TYPES = new Set<BlockType>([
+        "divider",
+        "database",
+        "page-link",
+        "columns",
+        "bookmark",
+        "todo-embed",
+      ]);
+      if (NON_TEXT_TYPES.has(prevBlock.type)) {
+        return false;
+      }
+
+      const prevPlainLength =
+        prevBlock.type === "code"
+          ? prevBlock.content.length
+          : htmlToPlainText(prevBlock.content).length;
+
+      let mergedContent: string;
+      if (prevBlock.type === "code") {
+        const suffix =
+          currentBlock.type === "code"
+            ? currentContent
+            : htmlToPlainText(currentContent);
+        mergedContent = prevBlock.content + suffix;
+      } else {
+        const suffixHtml =
+          currentBlock.type === "code"
+            ? currentContent
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+            : currentContent;
+        mergedContent = prevBlock.content + suffixHtml;
+      }
+
+      const nextBlocks = mutateBlockListTree(doc.blocks, blockId, (list, i) => {
+        if (i <= 0) return list;
+        const copy = [...list];
+        copy[i - 1] = {
+          ...copy[i - 1],
+          content: mergedContent,
+        };
+        copy.splice(i, 1);
+        return copy;
+      });
+
+      updateDoc(doc.id, { blocks: nextBlocks });
+      bumpSync(prevBlock.id);
+      setSlashState(null);
+      setBlockMenu(null);
+
+      requestAnimationFrame(() => {
+        const prevEl = blockRefs.current.get(prevBlock.id);
+        if (prevEl) {
+          placeCaretAtTextOffset(prevEl, prevPlainLength);
+        } else {
+          pendingFocusIdRef.current = prevBlock.id;
+        }
+      });
+
+      return true;
+    },
+    [bumpSync, doc, updateDoc]
+  );
+
   const handleDeleteBlock = useCallback(
     (blockId: string, allowResetLast = false) => {
       if (!doc) return;
@@ -988,7 +1026,6 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
           candidate.type !== "divider" &&
           candidate.type !== "database" &&
           candidate.type !== "todo-embed" &&
-          candidate.type !== "routine" &&
           candidate.type !== "columns"
         ) {
           focusBlock(candidate.id);
@@ -1226,8 +1263,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
     const isFullWidthEmbed =
       (block.type === "database" &&
         Boolean(block.databaseId && getDatabase(block.databaseId)?.fullWidth)) ||
-      (block.type === "todo-embed" && Boolean(block.todoEmbed?.fullWidth)) ||
-      (block.type === "routine" && Boolean(block.routine?.fullWidth));
+      (block.type === "todo-embed" && Boolean(block.todoEmbed?.fullWidth));
     const syncOccurrenceCount = block.syncGroupId
       ? findSyncGroupOccurrences(docs, block.syncGroupId).length
       : 0;
@@ -1251,7 +1287,6 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
         onChangeContent={handleChangeContent}
         onUpdateBookmark={handleUpdateBookmark}
         onUpdateTodoEmbed={handleUpdateTodoEmbed}
-        onUpdateRoutine={handleUpdateRoutine}
         onConvertBlock={(targetId, type, content, startNumber) =>
           handleExecuteSlashOrConvert(
             targetId,
@@ -1266,6 +1301,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
         onToggleTodo={handleToggleTodo}
         onInsertAfter={handleInsertAfter}
         onDeleteBlock={(targetId) => handleDeleteBlock(targetId, false)}
+        onMergeWithPrevious={handleMergeWithPrevious}
         onNavigateBlock={handleNavigateBlock}
         onSlashQuery={handleSlashQuery}
         onSlashKeyDown={handleSlashKeyDown}
@@ -1486,7 +1522,6 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
                     b.type !== "divider" &&
                     b.type !== "database" &&
                     b.type !== "todo-embed" &&
-                    b.type !== "routine" &&
                     b.type !== "columns"
                 );
                 if (firstEditable) {
@@ -1674,7 +1709,6 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
                 created.type !== "divider" &&
                 created.type !== "database" &&
                 created.type !== "todo-embed" &&
-                created.type !== "routine" &&
                 created.type !== "columns"
               ) {
                 pendingFocusIdRef.current = created.id;

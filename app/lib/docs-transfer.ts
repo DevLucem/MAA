@@ -1,7 +1,6 @@
 import type { DatabasePropertySchema, InlineDatabase } from "./database-types";
 import { normalizeDatabase, normalizeDoc } from "./docs-storage";
 import {
-  cloneRoutineConfig,
   createId,
   type Doc,
   type DocBlock,
@@ -139,36 +138,6 @@ const VALID_PROPERTY_TYPES = new Set([
   "created_time",
   "formula",
 ]);
-
-/** Builds a versioned workspace JSON bundle from all persisted workspace domains. */
-export function buildWorkspaceExportBundle(
-  input: WorkspaceExportInput
-): WorkspaceExportBundle {
-  return {
-    format: WORKSPACE_EXPORT_FORMAT,
-    schemaVersion: WORKSPACE_EXPORT_SCHEMA_VERSION,
-    exportedAt: new Date().toISOString(),
-    docs: input.docs,
-    databases: input.databases,
-    ...(input.finance ? { finance: input.finance } : {}),
-    ...(input.todos ? { todos: input.todos } : {}),
-    ...(input.agent ? { agent: input.agent } : {}),
-    ...(input.theme ? { theme: input.theme } : {}),
-  };
-}
-
-/** Serializes the full workspace as formatted JSON ready for download. */
-export function serializeWorkspaceExport(input: WorkspaceExportInput): string {
-  return JSON.stringify(buildWorkspaceExportBundle(input), null, 2);
-}
-
-/** Builds a date-stamped filename for workspace JSON exports. */
-export function buildExportFilename(date = new Date()): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `maa-workspace-${year}-${month}-${day}.json`;
-}
 
 export function sanitizeImportedDatabase(raw: unknown): InlineDatabase | null {
   const normalized = normalizeDatabase(raw);
@@ -1113,7 +1082,6 @@ export function remapImportedBlocks(
       ...block,
       id: createId(),
       ...(block.todoEmbed ? { todoEmbed: { ...block.todoEmbed } } : {}),
-      ...(block.routine ? { routine: cloneRoutineConfig(block.routine) } : {}),
     };
 
     if (block.syncGroupId) {
@@ -1227,121 +1195,4 @@ export function repairWorkspaceReferences(
   }
 
   return { docs: repairedDocs, databases: repairedDatabases };
-}
-
-/** Computes the next workspace state for either "merge" (remap imported IDs) or "replace". */
-export function prepareImportState(
-  currentDocs: Doc[],
-  currentDatabases: InlineDatabase[],
-  bundle: WorkspaceExportBundle,
-  mode: ImportMode
-): { docs: Doc[]; databases: InlineDatabase[] } {
-  if (mode === "replace") {
-    return repairWorkspaceReferences(bundle.docs, bundle.databases);
-  }
-
-  const currentDocIds = new Set(currentDocs.map((doc) => doc.id));
-  const currentDbIds = new Set(currentDatabases.map((db) => db.id));
-  const docIdMap = new Map<string, string>();
-  const dbIdMap = new Map<string, string>();
-  const syncGroupIdMap = new Map<string, string>();
-  const rawSyncIds = new Set<string>();
-
-  for (const doc of bundle.docs) {
-    docIdMap.set(doc.id, createId());
-    collectSyncGroupIdsFromBlocks(doc.blocks, rawSyncIds);
-  }
-  for (const syncId of rawSyncIds) {
-    syncGroupIdMap.set(syncId, createId());
-  }
-  for (const db of bundle.databases) {
-    dbIdMap.set(db.id, createId());
-  }
-
-  const remappedDbs: InlineDatabase[] = bundle.databases.map((db) => ({
-    ...db,
-    id: dbIdMap.get(db.id) ?? createId(),
-    parentDocId: docIdMap.get(db.parentDocId) ?? db.parentDocId,
-    properties: db.properties.map((prop) => {
-      if (!prop.relationDatabaseId) return prop;
-      const mappedTarget = dbIdMap.get(prop.relationDatabaseId);
-      if (mappedTarget) {
-        return { ...prop, relationDatabaseId: mappedTarget };
-      }
-      if (currentDbIds.has(prop.relationDatabaseId)) {
-        return prop;
-      }
-      const nextProp = { ...prop };
-      delete nextProp.relationDatabaseId;
-      return nextProp;
-    }),
-  }));
-
-  const dbSchemaByNewId = new Map(remappedDbs.map((db) => [db.id, db]));
-
-  const remappedDocs: Doc[] = bundle.docs.map((doc) => {
-    const nextId = docIdMap.get(doc.id) ?? createId();
-    const nextDbId = doc.databaseId
-      ? (dbIdMap.get(doc.databaseId) ??
-        (currentDbIds.has(doc.databaseId) ? doc.databaseId : undefined))
-      : undefined;
-    const nextParentId = doc.parentId
-      ? (docIdMap.get(doc.parentId) ??
-        (currentDocIds.has(doc.parentId) ? doc.parentId : undefined))
-      : undefined;
-
-    let nextProperties = doc.properties;
-    if (nextProperties && nextDbId) {
-      const schema = dbSchemaByNewId.get(nextDbId);
-      if (schema) {
-        const relationPropIds = new Set(
-          schema.properties
-            .filter((prop) => prop.type === "relation")
-            .map((prop) => prop.id)
-        );
-        if (relationPropIds.size > 0) {
-          const updatedProps = { ...nextProperties };
-          for (const propId of relationPropIds) {
-            const val = updatedProps[propId];
-            if (Array.isArray(val)) {
-              updatedProps[propId] = val.map((id) => docIdMap.get(id) ?? id);
-            }
-          }
-          nextProperties = updatedProps;
-        }
-      }
-    }
-
-    const nextDoc: Doc = {
-      ...doc,
-      id: nextId,
-      blocks: remapImportedBlocks(
-        doc.blocks,
-        docIdMap,
-        dbIdMap,
-        syncGroupIdMap,
-        currentDocIds,
-        currentDbIds
-      ),
-    };
-    if (nextParentId) {
-      nextDoc.parentId = nextParentId;
-    } else {
-      delete nextDoc.parentId;
-    }
-    if (nextDbId) {
-      nextDoc.databaseId = nextDbId;
-    } else {
-      delete nextDoc.databaseId;
-    }
-    if (nextProperties) {
-      nextDoc.properties = nextProperties;
-    }
-    return nextDoc;
-  });
-
-  return repairWorkspaceReferences(
-    [...currentDocs, ...remappedDocs],
-    [...currentDatabases, ...remappedDbs]
-  );
 }

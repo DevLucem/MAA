@@ -100,6 +100,8 @@ export interface TodoTask {
   dueDate?: string;
   /** Wall-clock time HH:mm (24h). */
   dueTime?: string;
+  /** Optional wall-clock end time HH:mm (24h) for time-range tasks. */
+  dueEndTime?: string;
   recurrence?: TodoRecurrence;
   labels: string[];
   completed: boolean;
@@ -462,11 +464,12 @@ export function formatDueTime(dueTime: string): string {
 
 export type DueTone = "overdue" | "today" | "tomorrow" | "upcoming" | "future";
 
-/** Formats a task's due date + time into Todoist-style relative text and semantic tone. */
+/** Formats a task's due date + time (or time range) into Todoist-style relative text and semantic tone. */
 export function formatTodoDueLabel(
   dueDate: string,
   dueTime: string | undefined,
-  todayIso: string
+  todayIso: string,
+  dueEndTime?: string
 ): { label: string; tone: DueTone } {
   const dParts = parsePlainDate(dueDate);
   const tParts = parsePlainDate(todayIso);
@@ -510,7 +513,10 @@ export function formatTodoDueLabel(
   }
 
   if (dueTime) {
-    label = `${label} ${formatDueTime(dueTime)}`;
+    const timeText = dueEndTime
+      ? `${formatDueTime(dueTime)} – ${formatDueTime(dueEndTime)}`
+      : formatDueTime(dueTime);
+    label = `${label} ${timeText}`;
   }
 
   return { label, tone };
@@ -1050,15 +1056,17 @@ export function parseTodoQuickInput(
     }
   }
 
-  // 4. Recurrence ("every ...")
+  // 4. Recurrence ("every ...", "ev ...", "everyday", "daily", etc.)
+  const EVERY_PAT = "(?:every|ev)";
   const NUM_PAT = "(?:\\d+(?:st|nd|rd|th)?|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)";
   const DOW_PAT = "mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?";
   const UNIT_PAT = "days?|daily|weeks?|wks?|weekly|months?|mos?|monthly|years?|yrs?|yearly";
+  let inferredPartOfDayTime: string | undefined;
 
   consume(
     "recurrence",
     new RegExp(
-      `(?:^|\\s)every\\s+other\\s+(day|week|month|year|${DOW_PAT})(?=$|[\\s,.;!?])`,
+      `(?:^|\\s)${EVERY_PAT}\\s+other\\s+(day|week|month|year|${DOW_PAT})(?=$|[\\s,.;!?])`,
       "i"
     ),
     (m) => {
@@ -1080,7 +1088,10 @@ export function parseTodoQuickInput(
   if (!recurrence) {
     consume(
       "recurrence",
-      /(?:^|\s)every\s+(weekday|workday|work\s+day)(?=$|[\s,.;!?])/i,
+      new RegExp(
+        `(?:^|\\s)${EVERY_PAT}\\s+(?:weekday|week\\s+day|workday|work\\s+day|business\\s+day)s?(?=$|[\\s,.;!?])`,
+        "i"
+      ),
       () => {
         recurrence = { frequency: "weekdays", interval: 1 };
         return true;
@@ -1092,7 +1103,26 @@ export function parseTodoQuickInput(
     consume(
       "recurrence",
       new RegExp(
-        `(?:^|\\s)every\\s+(${NUM_PAT})\\s+(?:weeks?|wks?)\\s+(?:on\\s+)?(${DOW_PAT})(?=$|[\\s,.;!?])`,
+        `(?:^|\\s)${EVERY_PAT}\\s+(?:single\\s+)?(morning|afternoon|evening|night)s?(?=$|[\\s,.;!?])`,
+        "i"
+      ),
+      (m) => {
+        recurrence = { frequency: "daily", interval: 1 };
+        const part = m[1].toLowerCase();
+        if (part === "morning") inferredPartOfDayTime = "09:00";
+        else if (part === "afternoon") inferredPartOfDayTime = "14:00";
+        else if (part === "evening") inferredPartOfDayTime = "18:00";
+        else if (part === "night") inferredPartOfDayTime = "21:00";
+        return true;
+      }
+    );
+  }
+
+  if (!recurrence) {
+    consume(
+      "recurrence",
+      new RegExp(
+        `(?:^|\\s)${EVERY_PAT}\\s+(${NUM_PAT})\\s+(?:weeks?|wks?)\\s+(?:on\\s+)?(${DOW_PAT})s?(?=$|[\\s,.;!?])`,
         "i"
       ),
       (m) => {
@@ -1109,7 +1139,7 @@ export function parseTodoQuickInput(
     consume(
       "recurrence",
       new RegExp(
-        `(?:^|\\s)every\\s+week\\s+on\\s+(${DOW_PAT})(?=$|[\\s,.;!?])`,
+        `(?:^|\\s)${EVERY_PAT}\\s+week\\s+on\\s+(${DOW_PAT})s?(?=$|[\\s,.;!?])`,
         "i"
       ),
       (m) => {
@@ -1125,7 +1155,7 @@ export function parseTodoQuickInput(
     consume(
       "recurrence",
       new RegExp(
-        `(?:^|\\s)every\\s+(${NUM_PAT})\\s+(${DOW_PAT})s?(?=$|[\\s,.;!?])`,
+        `(?:^|\\s)${EVERY_PAT}\\s+(${NUM_PAT})\\s+(${DOW_PAT})s?(?=$|[\\s,.;!?])`,
         "i"
       ),
       (m) => {
@@ -1142,7 +1172,7 @@ export function parseTodoQuickInput(
     consume(
       "recurrence",
       new RegExp(
-        `(?:^|\\s)every\\s+(${NUM_PAT})\\s+(${UNIT_PAT})(?=$|[\\s,.;!?])`,
+        `(?:^|\\s)${EVERY_PAT}\\s+(${NUM_PAT})\\s+(${UNIT_PAT})(?=$|[\\s,.;!?])`,
         "i"
       ),
       (m) => {
@@ -1167,7 +1197,7 @@ export function parseTodoQuickInput(
     consume(
       "recurrence",
       new RegExp(
-        `(?:^|\\s)every\\s+(?:(day|daily|week|weekly|month|monthly|year|yearly)|(${DOW_PAT})s?)(?=$|[\\s,.;!?])`,
+        `(?:^|\\s)${EVERY_PAT}\\s+(?:(?:single\\s+)?(day|daily|week|weekly|month|monthly|year|yearly)|(${DOW_PAT})s?)(?=$|[\\s,.;!?])`,
         "i"
       ),
       (m) => {
@@ -1194,11 +1224,25 @@ export function parseTodoQuickInput(
   if (!recurrence) {
     consume(
       "recurrence",
-      /(?:^|\s)(daily|weekdays|weekly|biweekly|fortnightly|monthly|bimonthly|quarterly|yearly|annually)(?=$|[\s,.;!?])/i,
+      new RegExp(`(?:^|\\s)on\\s+(${DOW_PAT})s(?=$|[\\s,.;!?])`, "i"),
+      (m) => {
+        const dow = WEEKDAY_MAP[m[1].toLowerCase()];
+        if (dow === undefined) return false;
+        recurrence = { frequency: "weekly", interval: 1, weekday: dow };
+        return true;
+      }
+    );
+  }
+
+  if (!recurrence) {
+    consume(
+      "recurrence",
+      /(?:^|\s)(everyday|evday|daily|weekdays|weekly|biweekly|fortnightly|monthly|bimonthly|quarterly|yearly|annually)(?=$|[\s,.;!?])/i,
       (m) => {
         const word = m[1].toLowerCase();
-        if (word === "daily") recurrence = { frequency: "daily", interval: 1 };
-        else if (word === "weekdays") recurrence = { frequency: "weekdays", interval: 1 };
+        if (word === "everyday" || word === "evday" || word === "daily") {
+          recurrence = { frequency: "daily", interval: 1 };
+        } else if (word === "weekdays") recurrence = { frequency: "weekdays", interval: 1 };
         else if (word === "weekly") recurrence = { frequency: "weekly", interval: 1 };
         else if (word === "biweekly" || word === "fortnightly") {
           recurrence = { frequency: "weekly", interval: 2 };
@@ -1227,7 +1271,24 @@ export function parseTodoQuickInput(
     });
   }
   if (!dueDate && todayIso) {
-    consume("dueDate", /(?:^|\s)(tomorrow|tom)(?=$|[\s,.;!?])/i, () => {
+    consume("dueDate", /(?:^|\s)tonight(?=$|[\s,.;!?])/i, () => {
+      dueDate = todayIso;
+      if (!inferredPartOfDayTime) inferredPartOfDayTime = "20:00";
+      return true;
+    });
+  }
+  if (!dueDate && todayIso) {
+    consume(
+      "dueDate",
+      /(?:^|\s)(?:day\s+after\s+tomorrow|overmorrow)(?=$|[\s,.;!?])/i,
+      () => {
+        dueDate = addDaysIso(todayIso, 2);
+        return true;
+      }
+    );
+  }
+  if (!dueDate && todayIso) {
+    consume("dueDate", /(?:^|\s)(tomorrow|tmrw|tmr|tom)(?=$|[\s,.;!?])/i, () => {
       dueDate = addDaysIso(todayIso, 1);
       return true;
     });
@@ -1249,16 +1310,33 @@ export function parseTodoQuickInput(
     });
   }
   if (!dueDate && todayIso) {
-    consume("dueDate", /(?:^|\s)in\s+(\d+)\s+days?(?=$|[\s,.;!?])/i, (m) => {
-      const n = Math.max(0, Math.min(3650, Number(m[1]) || 0));
-      dueDate = addDaysIso(todayIso, n);
+    consume("dueDate", /(?:^|\s)next\s+month(?=$|[\s,.;!?])/i, () => {
+      dueDate = addMonthsIso(todayIso, 1);
       return true;
     });
   }
   if (!dueDate && todayIso) {
     consume(
       "dueDate",
-      /(?:^|\s)(?:next\s+)?(mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)(?=$|[\s,.;!?])/i,
+      /(?:^|\s)in\s+(\d+)\s+(days?|weeks?|wks?|months?|mos?)(?=$|[\s,.;!?])/i,
+      (m) => {
+        const n = Math.max(0, Math.min(3650, Number(m[1]) || 0));
+        const unit = m[2].toLowerCase();
+        if (unit.startsWith("w")) {
+          dueDate = addDaysIso(todayIso, n * 7);
+        } else if (unit.startsWith("m")) {
+          dueDate = addMonthsIso(todayIso, Math.min(120, n));
+        } else {
+          dueDate = addDaysIso(todayIso, n);
+        }
+        return true;
+      }
+    );
+  }
+  if (!dueDate && todayIso) {
+    consume(
+      "dueDate",
+      /(?:^|\s)(?:(?:next|this)\s+)?(mon(?:day)?|tue(?:s|sday)?|wed(?:nesday)?|thu(?:r|rs|rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)(?=$|[\s,.;!?])/i,
       (m) => {
         const dow = WEEKDAY_MAP[m[1].toLowerCase()];
         if (dow === undefined) return false;
@@ -1318,8 +1396,18 @@ export function parseTodoQuickInput(
     }
   }
 
-  // 7. Wall-clock time ranges ("7am-9am", "7-9am", "07:00 - 09:00", "from 8am to 10pm") and single times ("at 3pm", "at 14:30")
+  // 7. Wall-clock time ranges ("9-10a", "9a-10a", "9a-10", "11-1p", "09:00-10:30", "from 8a to 10p")
+  //    and single times ("9a", "9:30p", "at 3pm", "at 9", "14:30", "noon", "midnight")
   let endTime: string | undefined;
+  const AMPM_PAT = "(?:a\\.?m\\.?|p\\.?m\\.?|a|p)";
+
+  const normalizeAmpm = (rawAmpm: string | undefined): "am" | "pm" | undefined => {
+    if (!rawAmpm) return undefined;
+    const lower = rawAmpm.toLowerCase();
+    if (lower.startsWith("a")) return "am";
+    if (lower.startsWith("p")) return "pm";
+    return undefined;
+  };
 
   const to24h = (
     hourRaw: string,
@@ -1330,8 +1418,8 @@ export function parseTodoQuickInput(
     const minute = minRaw ? Number(minRaw) : 0;
     if (!Number.isInteger(hour) || !Number.isInteger(minute)) return null;
     if (minute < 0 || minute > 59) return null;
-    if (ampmRaw) {
-      const ampm = ampmRaw.toLowerCase();
+    const ampm = normalizeAmpm(ampmRaw);
+    if (ampm) {
       if (hour < 1 || hour > 12) return null;
       if (ampm === "pm" && hour < 12) hour += 12;
       if (ampm === "am" && hour === 12) hour = 0;
@@ -1340,13 +1428,26 @@ export function parseTodoQuickInput(
     return normalizeDueTime(`${hour}:${String(minute).padStart(2, "0")}`) ?? null;
   };
 
-  // 7a. Time range with AM/PM on one or both ends (e.g. "7am-9am", "7-9am", "from 7:30am to 9:15am", "8am to 10pm")
+  // 7a. Time range with AM/PM/a/p on end or both ends (e.g. "9-10a", "9-10am", "11-1p", "7:30a-9:15a", "from 8a to 10p")
   consume(
     "dueTime",
-    /(?:^|\s)(?:from\s+|at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:-|–|—|to)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?=$|[\s,.;!?])/i,
+    new RegExp(
+      `(?:^|\\s)(?:from\\s+|at\\s+)?(\\d{1,2})(?::(\\d{2}))?\\s*(${AMPM_PAT})?\\s*(?:-|–|—|\\bto\\b)\\s*(\\d{1,2})(?::(\\d{2}))?\\s*(${AMPM_PAT})(?=$|[\\s,.;!?])`,
+      "i"
+    ),
     (m) => {
-      const endAmpm = m[6];
-      const startAmpm = m[3] ?? endAmpm;
+      const endAmpm = normalizeAmpm(m[6]);
+      let startAmpm = normalizeAmpm(m[3]);
+      const startHour = Number(m[1]);
+      const endHour = Number(m[4]);
+      if (!startAmpm && endAmpm) {
+        // Smart cross-meridiem inference: e.g. "11-1p" -> 11am to 1pm
+        if (endAmpm === "pm" && startHour < 12 && startHour > endHour) {
+          startAmpm = "am";
+        } else {
+          startAmpm = endAmpm;
+        }
+      }
       const start = to24h(m[1], m[2], startAmpm);
       const end = to24h(m[4], m[5], endAmpm);
       if (!start || !end) return false;
@@ -1356,11 +1457,38 @@ export function parseTodoQuickInput(
     }
   );
 
-  // 7b. 24-hour time range with explicit minutes on both ends (e.g. "07:00-09:00", "07:00 – 09:00", "from 14:00 to 16:30")
+  // 7b. Time range with AM/PM/a/p on start only (e.g. "9a-10", "9:30am-11", "11a-1")
   if (!dueTime) {
     consume(
       "dueTime",
-      /(?:^|\s)(?:from\s+|at\s+)?(\d{1,2}):(\d{2})\s*(?:-|–|—|to)\s*(\d{1,2}):(\d{2})(?=$|[\s,.;!?])/i,
+      new RegExp(
+        `(?:^|\\s)(?:from\\s+|at\\s+)?(\\d{1,2})(?::(\\d{2}))?\\s*(${AMPM_PAT})\\s*(?:-|–|—|\\bto\\b)\\s*(\\d{1,2})(?::(\\d{2}))?(?=$|[\\s,.;!?])`,
+        "i"
+      ),
+      (m) => {
+        const startAmpm = normalizeAmpm(m[3]);
+        const startHour = Number(m[1]);
+        const endHour = Number(m[4]);
+        let endAmpm = startAmpm;
+        // Smart cross-meridiem inference: e.g. "11a-1" -> 11am to 1pm
+        if (startAmpm === "am" && startHour < 12 && endHour < startHour) {
+          endAmpm = "pm";
+        }
+        const start = to24h(m[1], m[2], startAmpm);
+        const end = to24h(m[4], m[5], endHour > 12 ? undefined : endAmpm);
+        if (!start || !end) return false;
+        dueTime = start;
+        endTime = end;
+        return true;
+      }
+    );
+  }
+
+  // 7c. 24-hour time range with explicit minutes on at least one side (e.g. "09:00-10:00", "14:30-16", "from 14:00 to 16:30")
+  if (!dueTime) {
+    consume(
+      "dueTime",
+      /(?:^|\s)(?:from\s+|at\s+)?(\d{1,2}):(\d{2})\s*(?:-|–|—|\bto\b)\s*(\d{1,2})(?::(\d{2}))?(?=$|[\s,.;!?])/i,
       (m) => {
         const start = to24h(m[1], m[2], undefined);
         const end = to24h(m[3], m[4], undefined);
@@ -1372,11 +1500,14 @@ export function parseTodoQuickInput(
     );
   }
 
-  // 7c. Single wall-clock times: "at 3pm", "at 9:30am", "3:30pm", "at 14:30"
+  // 7d. Single wall-clock time with AM/PM/a/p: "9a", "9p", "9:30a", "at 3pm", "9 a.m."
   if (!dueTime) {
     consume(
       "dueTime",
-      /(?:^|\s)(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?=$|[\s,.;!?])/i,
+      new RegExp(
+        `(?:^|\\s)(?:at\\s+)?(\\d{1,2})(?::(\\d{2}))?\\s*(${AMPM_PAT})(?=$|[\\s,.;!?])`,
+        "i"
+      ),
       (m) => {
         const parsed = to24h(m[1], m[2], m[3]);
         if (!parsed) return false;
@@ -1385,10 +1516,12 @@ export function parseTodoQuickInput(
       }
     );
   }
+
+  // 7e. Single 24-hour time with minutes ("at 14:30", "14:30", "09:00")
   if (!dueTime) {
     consume(
       "dueTime",
-      /(?:^|\s)at\s+(\d{1,2}):(\d{2})(?=$|[\s,.;!?])/i,
+      /(?:^|\s)(?:at\s+)?([01]?\d|2[0-3]):([0-5]\d)(?=$|[\s,.;!?])/i,
       (m) => {
         const norm = normalizeDueTime(`${m[1]}:${m[2]}`);
         if (!norm) return false;
@@ -1396,6 +1529,37 @@ export function parseTodoQuickInput(
         return true;
       }
     );
+  }
+
+  // 7f. Single hour with explicit "at" ("at 9", "at 14")
+  if (!dueTime) {
+    consume(
+      "dueTime",
+      /(?:^|\s)at\s+([01]?\d|2[0-3])(?=$|[\s,.;!?])/i,
+      (m) => {
+        const norm = normalizeDueTime(`${m[1]}:00`);
+        if (!norm) return false;
+        dueTime = norm;
+        return true;
+      }
+    );
+  }
+
+  // 7g. Named times ("noon", "at noon", "midnight", "at midnight")
+  if (!dueTime) {
+    consume(
+      "dueTime",
+      /(?:^|\s)(?:at\s+)?(noon|midnight)(?=$|[\s,.;!?])/i,
+      (m) => {
+        dueTime = m[1].toLowerCase() === "noon" ? "12:00" : "00:00";
+        return true;
+      }
+    );
+  }
+
+  // Apply inferred time from "every morning" / "tonight" if no explicit wall-clock time was specified
+  if (!dueTime && inferredPartOfDayTime) {
+    dueTime = inferredPartOfDayTime;
   }
 
   // Default date when recurrence or time is given without an explicit date
@@ -1886,6 +2050,7 @@ export function normalizeTask(raw: unknown): TodoTask | null {
 
   const dueDate = normalizePlainDateIso(obj.dueDate);
   const dueTime = dueDate ? normalizeDueTime(obj.dueTime) : undefined;
+  const dueEndTime = dueTime ? normalizeDueTime(obj.dueEndTime) : undefined;
   const recurrence = normalizeRecurrence(obj.recurrence);
 
   const createdAt =
@@ -1922,6 +2087,7 @@ export function normalizeTask(raw: unknown): TodoTask | null {
   }
   if (dueDate) task.dueDate = dueDate;
   if (dueTime) task.dueTime = dueTime;
+  if (dueEndTime) task.dueEndTime = dueEndTime;
   if (recurrence) task.recurrence = recurrence;
   if (task.completed && typeof obj.completedAt === "string" && obj.completedAt) {
     task.completedAt = obj.completedAt;

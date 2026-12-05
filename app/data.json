@@ -26,7 +26,7 @@
       "model": "hermes-agent",
       "stream": true,
       "systemPrompt": "You are Hermes, an autonomous AI agent integrated into the MAA workspace. Help the user with their documents, tasks, finances, and technical workflows concisely and accurately.",
-      "includeWorkspaceContext": true
+      "includeWorkspaceContext": false
     },
     "sessions": []
   }

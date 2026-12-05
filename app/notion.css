@@ -403,33 +403,3 @@
     border: 1px solid ButtonText;
   }
 }
-
-/* Custom-styled determinate <progress> bar for Routine blocks */
-progress.routine-progress {
-  appearance: none;
-  border: 0 solid;
-  overflow: clip;
-  --progress-bar-radius: 9999px;
-  border-radius: var(--progress-bar-radius);
-  background: var(--secondary);
-}
-
-progress.routine-progress[data-complete="true"] {
-  --progress-bar-fill: var(--success);
-}
-
-progress.routine-progress::-webkit-progress-bar {
-  background: transparent;
-}
-
-progress.routine-progress::-webkit-progress-value {
-  background: var(--progress-bar-fill, var(--primary));
-  border-radius: var(--progress-bar-radius);
-  transition: inline-size 220ms ease;
-}
-
-progress.routine-progress::-moz-progress-bar {
-  background: var(--progress-bar-fill, var(--primary));
-  border-radius: var(--progress-bar-radius);
-  transition: inline-size 220ms ease;
-}

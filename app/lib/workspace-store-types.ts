@@ -47,9 +47,14 @@ import {
   type TodoTask,
 } from "./todos-utils";
 
+export type WorkspaceDomain = "docs" | "finance" | "todos" | "agent";
+export type DomainVersions = Record<WorkspaceDomain, number>;
+
 export interface ServerWorkspaceState {
   format: typeof WORKSPACE_EXPORT_FORMAT;
   schemaVersion: typeof WORKSPACE_EXPORT_SCHEMA_VERSION;
+  version: number;
+  domainVersions: DomainVersions;
   updatedAt: string;
   docs: Doc[];
   databases: InlineDatabase[];
@@ -60,12 +65,37 @@ export interface ServerWorkspaceState {
 
 const DEFAULT_UPDATED_AT = "2026-11-22T00:00:00.000Z";
 
+function normalizePositiveInt(raw: unknown, fallback: number): number {
+  if (typeof raw === "number" && Number.isFinite(raw) && raw >= 1) {
+    return Math.floor(raw);
+  }
+  return fallback;
+}
+
+export function normalizeDomainVersions(
+  raw: unknown,
+  fallbackVersion = 1
+): DomainVersions {
+  const obj =
+    raw && typeof raw === "object" && !Array.isArray(raw)
+      ? (raw as Record<string, unknown>)
+      : {};
+  return {
+    docs: normalizePositiveInt(obj.docs, fallbackVersion),
+    finance: normalizePositiveInt(obj.finance, fallbackVersion),
+    todos: normalizePositiveInt(obj.todos, fallbackVersion),
+    agent: normalizePositiveInt(obj.agent, fallbackVersion),
+  };
+}
+
 export function createEmptyWorkspaceState(
   updatedAt = DEFAULT_UPDATED_AT
 ): ServerWorkspaceState {
   return {
     format: WORKSPACE_EXPORT_FORMAT,
     schemaVersion: WORKSPACE_EXPORT_SCHEMA_VERSION,
+    version: 1,
+    domainVersions: { docs: 1, finance: 1, todos: 1, agent: 1 },
     updatedAt,
     docs: [],
     databases: [],
@@ -140,6 +170,8 @@ export function normalizeServerWorkspaceState(
   }
 
   const obj = raw as Record<string, unknown>;
+  const version = normalizePositiveInt(obj.version, 1);
+  const domainVersions = normalizeDomainVersions(obj.domainVersions, version);
   const updatedAt =
     typeof obj.updatedAt === "string" && obj.updatedAt.trim()
       ? obj.updatedAt
@@ -327,6 +359,8 @@ export function normalizeServerWorkspaceState(
   return {
     format: WORKSPACE_EXPORT_FORMAT,
     schemaVersion: WORKSPACE_EXPORT_SCHEMA_VERSION,
+    version,
+    domainVersions,
     updatedAt,
     docs: repairedDocsState.docs,
     databases: repairedDocsState.databases,

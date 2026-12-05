@@ -13,7 +13,6 @@ import {
   type DocBlock,
   htmlToPlainText,
   isSafeHref,
-  type RoutineConfig,
   sanitizeInlineHtml,
   type TodoEmbedConfig,
 } from "../../lib/docs-utils";
@@ -26,9 +25,8 @@ import {
 import { InlineDatabaseBlock } from "../InlineDatabaseBlock";
 import { ItemIcon } from "../ItemIcon";
 import { PageItemMenu } from "../PageItemMenu";
-import { InlineRoutineBlock } from "../todos/InlineRoutineBlock";
 import { InlineTodoEmbedBlock } from "../todos/InlineTodoEmbedBlock";
-import { isImeConfirming } from "./block-tree";
+import { isCaretAtStart, isImeConfirming } from "./block-tree";
 import {
   BLOCK_PLACEHOLDERS,
   BLOCK_STYLE_MAP,
@@ -56,11 +54,6 @@ export interface EditableBlockProps {
     config: TodoEmbedConfig,
     label?: string
   ) => void;
-  onUpdateRoutine?: (
-    id: string,
-    config: RoutineConfig,
-    label?: string
-  ) => void;
   onConvertBlock: (
     id: string,
     type: BlockType,
@@ -71,6 +64,7 @@ export interface EditableBlockProps {
   onToggleTodo: (id: string) => void;
   onInsertAfter: (id: string, type?: BlockType) => void;
   onDeleteBlock: (id: string) => void;
+  onMergeWithPrevious: (id: string, currentContent: string) => boolean;
   onNavigateBlock: (id: string, direction: -1 | 1) => void;
   onSlashQuery: (id: string | null, query: string) => void;
   onSlashKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => void;
@@ -123,7 +117,6 @@ function getHandlePositionClasses(
       desktopOffset = "sm:top-0.5";
       break;
     case "todo-embed":
-    case "routine":
       inlineOffset = "mt-4";
       desktopOffset = "sm:top-4";
       break;
@@ -164,12 +157,12 @@ export function EditableBlock({
   onChangeContent,
   onUpdateBookmark,
   onUpdateTodoEmbed,
-  onUpdateRoutine,
   onConvertBlock,
   onIndentBlock,
   onToggleTodo,
   onInsertAfter,
   onDeleteBlock,
+  onMergeWithPrevious,
   onNavigateBlock,
   onSlashQuery,
   onSlashKeyDown,
@@ -380,16 +373,32 @@ export function EditableBlock({
     }
 
     if (event.key === "Backspace") {
-      const isEmpty = (editableRef.current?.textContent ?? "").length === 0;
-      if (!isEmpty) return;
+      const el = editableRef.current;
+      if (!el) return;
+      const isEmpty = (el.textContent ?? "").length === 0;
+      const atStart = isEmpty || isCaretAtStart(el);
+      if (!atStart) return;
 
       event.preventDefault();
       onSlashQuery(null, "");
+
       if (block.indent && block.indent > 0) {
         onIndentBlock(block.id, -1);
-      } else if (block.type !== "paragraph") {
-        onConvertBlock(block.id, "paragraph", "");
-      } else if (canDelete) {
+        return;
+      }
+
+      const currentContent =
+        block.type === "code"
+          ? el.textContent ?? ""
+          : sanitizeInlineHtml(el.innerHTML);
+
+      if (onMergeWithPrevious(block.id, currentContent)) {
+        return;
+      }
+
+      if (block.type !== "paragraph") {
+        onConvertBlock(block.id, "paragraph", currentContent);
+      } else if (isEmpty && canDelete) {
         onDeleteBlock(block.id);
       }
       return;
@@ -557,27 +566,6 @@ export function EditableBlock({
             onUpdateConfig={(cfg, label) =>
               onUpdateTodoEmbed?.(block.id, cfg, label)
             }
-          />
-        </div>
-      </div>
-    );
-  }
-
-  if (block.type === "routine") {
-    return (
-      <div
-        onDragOver={(e) => onDragOverBlock(block.id, e)}
-        onDrop={(e) => onDropOnBlock(block.id, e)}
-        className={`group relative my-5 flex items-start gap-1.5 ${
-          isDropTarget ? "border-t-2 border-primary" : ""
-        }`}
-      >
-        {handleButton}
-        <div className="min-w-0 flex-1">
-          <InlineRoutineBlock
-            config={block.routine}
-            label={htmlToPlainText(block.content)}
-            onUpdate={(cfg, label) => onUpdateRoutine?.(block.id, cfg, label)}
           />
         </div>
       </div>

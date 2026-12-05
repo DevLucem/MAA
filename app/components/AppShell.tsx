@@ -25,6 +25,8 @@ import { DocsSidebar } from "./DocsSidebar";
 import { FinanceSidebar } from "./FinanceSidebar";
 import { TransactionDialogHost } from "./finance/TransactionDialog";
 import { InlineMentionMenu } from "./InlineMentionMenu";
+import { KeyboardShortcutsManager } from "./KeyboardShortcutsManager";
+import { PwaInstallButton, PwaRegistrar } from "./PwaManager";
 import { SettingsDialog } from "./SettingsDialog";
 import { SelectionLinkToolbar } from "./SelectionLinkToolbar";
 import { SidePeekPanel } from "./SidePeekPanel";
@@ -50,6 +52,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
   const { settingsOpen, openSettings, closeSettings } = useAgent();
   const uiPrefs = useUiPrefs();
   const desktopOpen = uiPrefs.desktopSidebarOpen ?? true;
+  const hiddenMenus = uiPrefs.hiddenSidebarMenus ?? [];
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
@@ -105,13 +108,20 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
               </button>
             </div>
             <Suspense fallback={null}>
-              <DocsSidebar onNavigate={() => setMobileOpen(false)} />
-              <FinanceSidebar onNavigate={() => setMobileOpen(false)} />
-              <TodosSidebar onNavigate={() => setMobileOpen(false)} />
+              {!hiddenMenus.includes("docs") && (
+                <DocsSidebar onNavigate={() => setMobileOpen(false)} />
+              )}
+              {!hiddenMenus.includes("finance") && (
+                <FinanceSidebar onNavigate={() => setMobileOpen(false)} />
+              )}
+              {!hiddenMenus.includes("todos") && (
+                <TodosSidebar onNavigate={() => setMobileOpen(false)} />
+              )}
             </Suspense>
           </div>
 
           <div className="shrink-0 border-t border-border p-2.5">
+            <PwaInstallButton onAction={() => setMobileOpen(false)} />
             <button
               type="button"
               onClick={() => {
@@ -169,10 +179,14 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
       <SettingsDialog open={settingsOpen} onClose={closeSettings} />
       <TransactionDialogHost />
       <DebouncedAutoSave />
+      <PwaRegistrar />
       <Suspense fallback={null}>
         <RecentRouteTracker />
         <DocTabIconSync />
         <TodoDialogsHost />
+        <KeyboardShortcutsManager
+          onToggleMobileSidebar={() => setMobileOpen((prev) => !prev)}
+        />
       </Suspense>
     </>
   );

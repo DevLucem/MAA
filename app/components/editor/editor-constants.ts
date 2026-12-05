@@ -171,13 +171,6 @@ export const SLASH_COMMANDS: SlashCommandOption[] = [
     type: "todo-embed",
   },
   {
-    id: "routine",
-    label: "Routine",
-    hint: "Scheduled multi-source task routine",
-    keywords: "routine habit checklist recurring schedule tasks todos embed",
-    type: "routine",
-  },
-  {
     id: "synced-block",
     label: "Synced block",
     hint: "Sync edits across pages",

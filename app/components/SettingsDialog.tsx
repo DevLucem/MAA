@@ -1,39 +1,39 @@
 "use client";
 
-import { useRouter } from "next/navigation";
-import { type ChangeEvent, type DragEvent, useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Icon } from "../assets/icons";
+import {
+  ACCENT_PRESETS,
+  ACCENT_STORAGE_KEY,
+  applyAccentColor,
+  isValidHexColor,
+  readStoredAccent,
+  saveAndApplyAccent,
+} from "../lib/accent-theme";
 import { type SettingsSectionId, useAgent } from "../lib/agent-store";
 import { useDocs } from "../lib/docs-store";
-import {
-  buildExportFilename,
-  type ImportMode,
-  type ParsedImportResult,
-  parseWorkspaceImport,
-  serializeWorkspaceExport,
-  type ThemePreference,
-} from "../lib/docs-transfer";
-import {
-  extractDatabaseIdFromPathname,
-  extractDocIdFromPathname,
-  extractFinanceAccountIdFromPathname,
-  extractTodoProjectIdFromPathname,
-} from "../lib/entity-urls";
+import type { ThemePreference } from "../lib/docs-transfer";
 import { useFinance } from "../lib/finance-store";
-import { collectAccountSubtree } from "../lib/finance-utils";
 import { useTodos } from "../lib/todos-store";
-import { collectProjectSubtree } from "../lib/todos-utils";
+import {
+  type SidebarMenuId,
+  updateUiPrefs,
+  useUiPrefs,
+} from "../lib/ui-prefs";
 import { useWorkspaceServer } from "../lib/workspace-server-store";
 import { AgentSettingsPanel } from "./AgentSettingsPanel";
+import { BackupsSettingsPanel } from "./BackupsSettingsPanel";
+import { openKeyboardShortcutsDialog } from "./KeyboardShortcutsManager";
 import { TrashSettingsPanel } from "./TrashSettingsPanel";
 
 const SETTINGS_SECTIONS: ReadonlyArray<{
   id: SettingsSectionId;
   label: string;
-  icon: "bot" | "database" | "trash";
+  icon: "bot" | "clock" | "sun" | "trash";
 }> = [
   { id: "agent", label: "Agent", icon: "bot" },
-  { id: "data", label: "Import & Export", icon: "database" },
+  { id: "backups", label: "Backups", icon: "clock" },
+  { id: "personalisation", label: "Personalisation", icon: "sun" },
   { id: "trash", label: "Trash", icon: "trash" },
 ] as const;
 
@@ -65,7 +65,7 @@ function applyColorSchemeMeta(mode: ThemeMode) {
   });
 }
 
-/** Extensible workspace Settings modal using native <dialog> with Agent, JSON export/import, and Trash sections. */
+/** Extensible workspace Settings modal using native <dialog> with Agent, Backups, Personalisation, and Trash sections. */
 export function SettingsDialog({
   open,
   onClose,
@@ -75,29 +75,16 @@ export function SettingsDialog({
 }) {
   const titleId = useId();
   const baseId = useId();
-  const fileInputId = useId();
-  const router = useRouter();
+  const customColorId = useId();
   const {
     settingsSection: activeSection,
     setSettingsSection: setActiveSection,
-    config: agentConfig,
-    agents: agentProfiles,
-    sessions: agentSessions,
-    importAgent,
   } = useAgent();
-  const {
-    docs,
-    databases,
-    trashedDocs,
-    trashedDatabases,
-    importWorkspace,
-  } = useDocs();
-  const { trashedAccounts, getExportSnapshot, importFinance } = useFinance();
-  const {
-    trashedProjects,
-    getExportSnapshot: getTodosExportSnapshot,
-    importTodos,
-  } = useTodos();
+  const { trashedDocs, trashedDatabases } = useDocs();
+  const { trashedAccounts } = useFinance();
+  const { trashedProjects } = useTodos();
+  const uiPrefs = useUiPrefs();
+  const hiddenMenus = uiPrefs.hiddenSidebarMenus ?? [];
   const {
     saveStatus,
     saveError,
@@ -105,33 +92,20 @@ export function SettingsDialog({
     lastSavedAt,
     reloadFromServer,
   } = useWorkspaceServer();
+
   const trashCount =
-    trashedDocs.length + trashedAccounts.length + trashedProjects.length;
-  const financeSnapshot = getExportSnapshot();
-  const todosSnapshot = getTodosExportSnapshot();
+    trashedDocs.length +
+    trashedDatabases.length +
+    trashedAccounts.length +
+    trashedProjects.length;
 
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [themeMode, setThemeMode] = useState<ThemeMode>("system");
   const [systemIsDark, setSystemIsDark] = useState(false);
-  const [stagedImport, setStagedImport] = useState<ParsedImportResult | null>(
-    null
-  );
-  const [stagedFileName, setStagedFileName] = useState("");
-  const [importMode, setImportMode] = useState<ImportMode>("merge");
-  const [importError, setImportError] = useState<string | null>(null);
+  const [accentColor, setAccentColor] = useState<string>("blue");
+  const [customHexInput, setCustomHexInput] = useState<string>("#2563eb");
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [isDragOver, setIsDragOver] = useState(false);
-
-  const resetTransientState = () => {
-    setStagedImport(null);
-    setStagedFileName("");
-    setImportMode("merge");
-    setImportError(null);
-    setFeedback(null);
-    setIsDragOver(false);
-  };
 
   useEffect(() => {
     const readStoredTheme = (): ThemeMode => {
@@ -149,6 +123,13 @@ export function SettingsDialog({
     setThemeMode(initial);
     applyColorSchemeMeta(initial);
 
+    const initialAccent = readStoredAccent();
+    setAccentColor(initialAccent);
+    applyAccentColor(initialAccent);
+    if (isValidHexColor(initialAccent)) {
+      setCustomHexInput(initialAccent);
+    }
+
     const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
     setSystemIsDark(mediaQuery.matches);
 
@@ -161,6 +142,14 @@ export function SettingsDialog({
         const next = readStoredTheme();
         setThemeMode(next);
         applyColorSchemeMeta(next);
+      }
+      if (event.key === ACCENT_STORAGE_KEY || event.key === null) {
+        const nextAccent = readStoredAccent();
+        setAccentColor(nextAccent);
+        applyAccentColor(nextAccent);
+        if (isValidHexColor(nextAccent)) {
+          setCustomHexInput(nextAccent);
+        }
       }
     };
 
@@ -196,6 +185,26 @@ export function SettingsDialog({
       }
     } catch {
       // Ignore storage restriction errors
+    }
+  };
+
+  const handleToggleSidebarMenu = (menuId: SidebarMenuId) => {
+    updateUiPrefs((prev) => {
+      const current = new Set(prev.hiddenSidebarMenus ?? []);
+      if (current.has(menuId)) current.delete(menuId);
+      else current.add(menuId);
+      return {
+        ...prev,
+        hiddenSidebarMenus: Array.from(current),
+      };
+    });
+  };
+
+  const handleSelectAccent = (next: string) => {
+    setAccentColor(next);
+    saveAndApplyAccent(next);
+    if (isValidHexColor(next)) {
+      setCustomHexInput(next.toLowerCase());
     }
   };
 
@@ -249,191 +258,8 @@ export function SettingsDialog({
     if (dialogRef.current) {
       dialogRef.current.returnValue = "";
     }
-    resetTransientState();
-    onClose();
-  };
-
-  const handleExportJson = () => {
-    const allExportDocs = [...docs, ...trashedDocs];
-    const allExportDbs = [...databases, ...trashedDatabases];
-    const currentFinance = getExportSnapshot();
-    const currentTodos = getTodosExportSnapshot();
-    const json = serializeWorkspaceExport({
-      docs: allExportDocs,
-      databases: allExportDbs,
-      finance: currentFinance,
-      todos: currentTodos,
-      agent: {
-        config: agentConfig,
-        agents: agentProfiles,
-        sessions: agentSessions,
-      },
-      theme: themeMode,
-    });
-    const filename = buildExportFilename();
-    const blob = new Blob([json], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = filename;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-
-    setImportError(null);
-    setFeedback(
-      `Downloaded ${filename} (${allExportDocs.length} ${allExportDocs.length === 1 ? "doc" : "docs"}, ${allExportDbs.length} ${allExportDbs.length === 1 ? "database" : "databases"}, ${currentFinance.accounts.length} finance ${currentFinance.accounts.length === 1 ? "account" : "accounts"}, ${currentFinance.transactions.length} ${currentFinance.transactions.length === 1 ? "transaction" : "transactions"}, ${currentTodos.projects.length} todo ${currentTodos.projects.length === 1 ? "project" : "projects"}, ${currentTodos.tasks.length} ${currentTodos.tasks.length === 1 ? "task" : "tasks"}, ${agentSessions.length} agent ${agentSessions.length === 1 ? "session" : "sessions"}, settings & theme).`
-    );
-  };
-
-  const handleReadFile = async (file: File) => {
     setFeedback(null);
-    setImportError(null);
-
-    try {
-      const text = await file.text();
-      const parsed = parseWorkspaceImport(text);
-      if (!parsed.ok) {
-        setStagedImport(null);
-        setStagedFileName("");
-        setImportError(parsed.error);
-        return;
-      }
-      setStagedImport(parsed.data);
-      setStagedFileName(file.name);
-      setImportMode("merge");
-    } catch {
-      setStagedImport(null);
-      setStagedFileName("");
-      setImportError("Could not read the selected file.");
-    }
-  };
-
-  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.currentTarget.files?.[0];
-    event.currentTarget.value = "";
-    if (!file) return;
-    void handleReadFile(file);
-  };
-
-  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    setIsDragOver(false);
-    const file = event.dataTransfer.files?.[0];
-    if (!file) return;
-    void handleReadFile(file);
-  };
-
-  const handleApplyImport = () => {
-    if (!stagedImport) return;
-    const { bundle } = stagedImport;
-    const docsResult = importWorkspace(bundle, importMode);
-
-    const summaryParts: string[] = [
-      `${docsResult.docsCount} ${docsResult.docsCount === 1 ? "document" : "documents"}`,
-      `${docsResult.databasesCount} ${docsResult.databasesCount === 1 ? "database" : "databases"}`,
-    ];
-
-    if (bundle.finance) {
-      const finResult = importFinance(bundle.finance, importMode);
-      summaryParts.push(
-        `${finResult.accountsCount} finance ${finResult.accountsCount === 1 ? "account" : "accounts"}`,
-        `${finResult.transactionsCount} ${finResult.transactionsCount === 1 ? "transaction" : "transactions"}`
-      );
-      if (finResult.recurringCount > 0) {
-        summaryParts.push(
-          `${finResult.recurringCount} recurring ${finResult.recurringCount === 1 ? "rule" : "rules"}`
-        );
-      }
-    }
-
-    if (bundle.todos) {
-      const todosResult = importTodos(bundle.todos, importMode);
-      summaryParts.push(
-        `${todosResult.projectsCount} todo ${todosResult.projectsCount === 1 ? "project" : "projects"}`,
-        `${todosResult.tasksCount} ${todosResult.tasksCount === 1 ? "task" : "tasks"}`
-      );
-    }
-
-    if (bundle.agent) {
-      const agentResult = importAgent(bundle.agent, importMode);
-      summaryParts.push(
-        `${agentResult.sessionsCount} agent ${agentResult.sessionsCount === 1 ? "session" : "sessions"}${
-          agentResult.configUpdated ? " & Agent config" : ""
-        }`
-      );
-    }
-
-    if (importMode === "replace" && bundle.theme) {
-      handleSelectTheme(bundle.theme);
-      summaryParts.push(`theme (${bundle.theme})`);
-    }
-
-    if (importMode === "replace") {
-      const currentPath = window.location.pathname;
-      const currentDbId = extractDatabaseIdFromPathname(currentPath);
-      const currentDocId = extractDocIdFromPathname(currentPath);
-      const currentAccountId = extractFinanceAccountIdFromPathname(currentPath);
-      const currentProjectId = extractTodoProjectIdFromPathname(currentPath);
-      if (currentDbId) {
-        if (
-          !bundle.databases.some((db) => !db.trashedAt && db.id === currentDbId)
-        ) {
-          router.replace("/docs");
-        }
-      } else if (currentDocId) {
-        if (
-          !bundle.docs.some((doc) => !doc.trashedAt && doc.id === currentDocId)
-        ) {
-          router.replace("/docs");
-        }
-      } else if (currentAccountId && bundle.finance) {
-        const hiddenFinanceIds = new Set<string>();
-        for (const acc of bundle.finance.accounts) {
-          if (acc.trashedAt) {
-            for (const id of collectAccountSubtree(
-              bundle.finance.accounts,
-              acc.id
-            )) {
-              hiddenFinanceIds.add(id);
-            }
-          }
-        }
-        const hasActiveAccount = bundle.finance.accounts.some(
-          (a) => a.id === currentAccountId && !hiddenFinanceIds.has(a.id)
-        );
-        if (!hasActiveAccount) {
-          router.replace("/finance");
-        }
-      } else if (currentProjectId && bundle.todos) {
-        const hiddenTodoProjectIds = new Set<string>();
-        for (const proj of bundle.todos.projects) {
-          if (proj.trashedAt) {
-            for (const id of collectProjectSubtree(
-              bundle.todos.projects,
-              proj.id
-            )) {
-              hiddenTodoProjectIds.add(id);
-            }
-          }
-        }
-        const hasActiveProject = bundle.todos.projects.some(
-          (p) => p.id === currentProjectId && !hiddenTodoProjectIds.has(p.id)
-        );
-        if (!hasActiveProject) {
-          router.replace("/todos");
-        }
-      }
-    }
-
-    const actionWord =
-      importMode === "replace" ? "Replaced workspace with" : "Imported";
-    setStagedImport(null);
-    setStagedFileName("");
-    setImportError(null);
-    setFeedback(`${actionWord} ${summaryParts.join(", ")}.`);
+    onClose();
   };
 
   const currentSectionMeta =
@@ -455,7 +281,11 @@ export function SettingsDialog({
             <p className="px-2 pb-1.5 text-[11px] font-semibold tracking-wider text-muted uppercase">
               Settings
             </p>
-            <div role="tablist" aria-label="Settings sections" className="space-y-0.5">
+            <div
+              role="tablist"
+              aria-label="Settings sections"
+              className="space-y-0.5"
+            >
               {SETTINGS_SECTIONS.map((section) => {
                 const isActive = section.id === activeSection;
                 return (
@@ -469,7 +299,6 @@ export function SettingsDialog({
                     onClick={() => {
                       setActiveSection(section.id);
                       setFeedback(null);
-                      setImportError(null);
                     }}
                     className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-start text-sm transition-colors focus-visible:outline-2 focus-visible:outline-primary ${
                       isActive
@@ -540,12 +369,6 @@ export function SettingsDialog({
                 );
               })}
             </div>
-
-            <p className="hidden px-2 text-xs text-muted sm:block">
-              {docs.length} {docs.length === 1 ? "doc" : "docs"} ·{" "}
-              {databases.length}{" "}
-              {databases.length === 1 ? "database" : "databases"}
-            </p>
           </div>
         </div>
 
@@ -583,307 +406,340 @@ export function SettingsDialog({
 
             {activeSection === "agent" ? (
               <AgentSettingsPanel onFeedback={(msg) => setFeedback(msg)} />
-            ) : activeSection === "trash" ? (
-              <TrashSettingsPanel onFeedback={(msg) => setFeedback(msg)} />
-            ) : (
+            ) : activeSection === "backups" ? (
               <>
                 {/* Server Storage Section */}
-                <section className="rounded-lg border border-border bg-canvas/50 p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <h3 className="text-sm font-semibold text-foreground">
-                        Server storage (data/store.json)
-                      </h3>
-                      <p className="mt-1 text-xs leading-relaxed text-muted">
-                        Docs, databases, finance records, tasks, and agent configuration auto-save to the server. UI preferences such as theme, sidebar expansion, active tabs, and recent routes stay in your browser.
-                      </p>
-                      <p className="mt-2 text-xs font-medium text-foreground">
-                        {saveStatus === "saving"
-                          ? "Saving…"
+                <section className="space-y-3 rounded-lg border border-border bg-canvas/50 p-4">
+                  <div>
+                    <h3 className="text-sm font-semibold text-foreground">
+                      Server storage (data/store.json)
+                    </h3>
+                    <p className="mt-1 text-xs leading-relaxed text-muted">
+                      Docs, databases, finance records, tasks, and agent
+                      configuration auto-save to the server with live cross-tab
+                      sync.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-xs font-medium text-foreground">
+                      {saveStatus === "saving"
+                        ? "Saving…"
+                        : saveStatus === "conflict"
+                          ? `Conflict: ${saveError || "Newer changes on server"}`
                           : saveStatus === "error" || loadError
                             ? `Sync error: ${saveError || loadError}`
                             : lastSavedAt
                               ? `Saved · ${new Date(lastSavedAt).toLocaleTimeString()}`
                               : "Saved"}
-                      </p>
-                    </div>
+                    </p>
                     <button
                       type="button"
                       onClick={() => {
                         void reloadFromServer().then((ok) => {
                           if (ok) {
-                            setImportError(null);
-                            setFeedback("Reloaded workspace state from server.");
+                            setFeedback(
+                              "Reloaded workspace state from server."
+                            );
                           }
                         });
                       }}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-surface px-3 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary"
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary"
                     >
                       Reload from server
                     </button>
                   </div>
                 </section>
 
-                {/* Export Workspace Section */}
-            <section className="rounded-lg border border-border bg-canvas/50 p-4">
-              <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                <div className="space-y-1">
-                  <h3 className="text-sm font-semibold text-foreground">
-                    Export workspace
-                  </h3>
-                  <p className="text-xs text-muted">
-                    Download a full JSON backup of all documents &amp; databases
-                    (including Trash), Finance accounts, transactions &amp;
-                    recurring rules, Todos projects &amp; tasks, Agent settings
-                    &amp; chat sessions, and theme preference (
-                    {docs.length + trashedDocs.length}{" "}
-                    {docs.length + trashedDocs.length === 1
-                      ? "doc"
-                      : "docs"}
-                    , {databases.length + trashedDatabases.length}{" "}
-                    {databases.length + trashedDatabases.length === 1
-                      ? "database"
-                      : "databases"}
-                    , {financeSnapshot.accounts.length} finance{" "}
-                    {financeSnapshot.accounts.length === 1
-                      ? "account"
-                      : "accounts"}
-                    , {financeSnapshot.transactions.length}{" "}
-                    {financeSnapshot.transactions.length === 1
-                      ? "transaction"
-                      : "transactions"}
-                    , {todosSnapshot.projects.length} todo{" "}
-                    {todosSnapshot.projects.length === 1
-                      ? "project"
-                      : "projects"}
-                    , {todosSnapshot.tasks.length}{" "}
-                    {todosSnapshot.tasks.length === 1 ? "task" : "tasks"}
-                    , {agentSessions.length} agent{" "}
-                    {agentSessions.length === 1 ? "session" : "sessions"}).
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleExportJson}
-                  className="primary inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md px-3.5 text-xs font-medium transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                >
-                  <Icon name="download" className="size-4" />
-                  <span>Download JSON</span>
-                </button>
-              </div>
-            </section>
-
-            {/* Import Workspace Section */}
-            <section className="space-y-3 rounded-lg border border-border bg-canvas/50 p-4">
-              <div className="space-y-1">
-                <h3 className="text-sm font-semibold text-foreground">
-                  Import workspace
-                </h3>
-                <p className="text-xs text-muted">
-                  Upload an MAA workspace <code>.json</code> backup to merge
-                  pages, finance &amp; chat history or restore your full
-                  workspace.
-                </p>
-              </div>
-
-              <input
-                ref={fileInputRef}
-                id={fileInputId}
-                type="file"
-                accept=".json,application/json"
-                onChange={handleFileChange}
-                className="sr-only"
-              />
-
-              <div
-                onDragOver={(event) => {
-                  event.preventDefault();
-                  setIsDragOver(true);
-                }}
-                onDragLeave={() => setIsDragOver(false)}
-                onDrop={handleDrop}
-                className={`flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-5 text-center transition-colors ${
-                  isDragOver
-                    ? "border-primary bg-primary/10"
-                    : "border-border bg-surface/60"
-                }`}
-              >
-                <p className="text-xs text-muted">
-                  Drag and drop a JSON export file here, or browse from disk.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-xs font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary"
-                >
-                  <Icon name="upload" className="size-3.5" />
-                  <span>Choose JSON file</span>
-                </button>
-              </div>
-
-              {importError && (
-                <div
-                  role="alert"
-                  className="rounded-md border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-danger"
-                >
-                  {importError}
-                </div>
-              )}
-
-              {stagedImport && (
-                <div className="space-y-3 rounded-lg border border-border bg-surface p-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-semibold text-foreground">
-                        {stagedFileName}
-                      </p>
-                      <p className="text-xs text-muted">
-                        Ready to import {stagedImport.docCount}{" "}
-                        {stagedImport.docCount === 1
-                          ? "document"
-                          : "documents"}
-                        {stagedImport.trashedDocCount > 0
-                          ? ` (${stagedImport.trashedDocCount} in trash)`
-                          : ""}
-                        , {stagedImport.databaseCount}{" "}
-                        {stagedImport.databaseCount === 1
-                          ? "database"
-                          : "databases"}
-                        {stagedImport.hasFinance
-                          ? `, ${stagedImport.financeAccountCount} finance ${
-                              stagedImport.financeAccountCount === 1
-                                ? "account"
-                                : "accounts"
-                            }${
-                              stagedImport.financeTrashedAccountCount > 0
-                                ? ` (${stagedImport.financeTrashedAccountCount} in trash)`
-                                : ""
-                            }, ${stagedImport.financeTransactionCount} ${
-                              stagedImport.financeTransactionCount === 1
-                                ? "transaction"
-                                : "transactions"
-                            }, ${stagedImport.financeRecurringCount} recurring ${
-                              stagedImport.financeRecurringCount === 1
-                                ? "rule"
-                                : "rules"
-                            }`
-                          : ""}
-                        {stagedImport.hasTodos
-                          ? `, ${stagedImport.todoProjectCount} todo ${
-                              stagedImport.todoProjectCount === 1
-                                ? "project"
-                                : "projects"
-                            }${
-                              stagedImport.todoTrashedProjectCount > 0
-                                ? ` (${stagedImport.todoTrashedProjectCount} in trash)`
-                                : ""
-                            }, ${stagedImport.todoTaskCount} ${
-                              stagedImport.todoTaskCount === 1
-                                ? "task"
-                                : "tasks"
-                            }`
-                          : ""}
-                        {stagedImport.hasAgent
-                          ? `, ${stagedImport.agentSessionCount} agent ${
-                              stagedImport.agentSessionCount === 1
-                                ? "session"
-                                : "sessions"
-                            } & Hermes config`
-                          : ""}
-                        {stagedImport.hasTheme && stagedImport.bundle.theme
-                          ? `, theme (${stagedImport.bundle.theme})`
-                          : ""}
-                        .
-                      </p>
-                    </div>
+                {/* Rolling Server Backups Section */}
+                <BackupsSettingsPanel
+                  active={open && activeSection === "backups"}
+                  onFeedback={(msg) => setFeedback(msg)}
+                />
+              </>
+            ) : activeSection === "personalisation" ? (
+              <>
+                {/* Appearance / Theme Section */}
+                <section className="space-y-3 rounded-lg border border-border bg-canvas/50 p-4">
+                  <div className="space-y-1">
+                    <h3 className="text-sm font-semibold text-foreground">
+                      Appearance
+                    </h3>
+                    <p className="text-xs text-muted">
+                      Choose how MAA looks on this device. You can also cycle
+                      themes anytime with{" "}
+                      <kbd className="rounded border border-border bg-surface px-1 py-0.5 font-mono text-[10px] text-foreground">
+                        ⌘⇧L
+                      </kbd>
+                      .
+                    </p>
                   </div>
 
-                  {stagedImport.warnings.length > 0 && (
-                    <ul className="space-y-1 text-xs text-muted">
-                      {stagedImport.warnings.map((warning) => (
-                        <li key={warning}>• {warning}</li>
-                      ))}
-                    </ul>
-                  )}
+                  <div
+                    role="group"
+                    aria-label="Theme preference"
+                    className="grid grid-cols-3 gap-2"
+                  >
+                    {(
+                      [
+                        {
+                          id: "light" as const,
+                          label: "Light",
+                          detail: "Bright canvas",
+                          icon: "sun" as const,
+                        },
+                        {
+                          id: "system" as const,
+                          label: "System",
+                          detail: systemIsDark
+                            ? "Currently dark"
+                            : "Currently light",
+                          icon: "monitor" as const,
+                        },
+                        {
+                          id: "dark" as const,
+                          label: "Dark",
+                          detail: "Low-light canvas",
+                          icon: "moon" as const,
+                        },
+                      ] as const
+                    ).map((option) => {
+                      const isSelected = themeMode === option.id;
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => handleSelectTheme(option.id)}
+                          className={`flex flex-col items-start gap-1.5 rounded-lg border p-3 text-start transition-colors focus-visible:outline-2 focus-visible:outline-primary ${
+                            isSelected
+                              ? "border-primary bg-primary/10 text-foreground"
+                              : "border-border bg-surface/60 text-muted hover:bg-secondary/60 hover:text-foreground"
+                          }`}
+                        >
+                          <Icon name={option.icon} className="size-4" />
+                          <span className="text-xs font-medium text-foreground">
+                            {option.label}
+                          </span>
+                          <span className="text-[11px] text-muted">
+                            {option.detail}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
 
-                  <fieldset className="space-y-2">
-                    <legend className="sr-only">Import mode</legend>
+                {/* Accent Color / Theme Picker Section */}
+                <section className="space-y-3 rounded-lg border border-border bg-canvas/50 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <h3 className="text-sm font-semibold text-foreground">
+                        Accent color
+                      </h3>
+                      <p className="text-xs text-muted">
+                        Personalize buttons, focus rings, and highlights across
+                        light and dark modes.
+                      </p>
+                    </div>
+                    {accentColor !== "blue" && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectAccent("blue")}
+                        className="rounded-md border border-border bg-surface px-2 py-1 text-xs font-medium text-muted transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+                      >
+                        Reset
+                      </button>
+                    )}
+                  </div>
 
-                    <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border px-3 py-2 transition-colors hover:bg-secondary/40">
-                      <input
-                        type="radio"
-                        name={`${baseId}-import-mode`}
-                        value="merge"
-                        checked={importMode === "merge"}
-                        onChange={() => setImportMode("merge")}
-                        className="mt-0.5 accent-primary"
-                      />
-                      <span className="space-y-0.5 text-xs">
-                        <span className="block font-medium text-foreground">
-                          Merge (add as copy)
-                        </span>
-                        <span className="block text-muted">
-                          Keeps existing data, Agent config, and theme untouched;
-                          assigns new IDs to imported pages, databases, finance
-                          items, and chat sessions.
-                        </span>
-                      </span>
+                  <div
+                    role="group"
+                    aria-label="Accent color presets"
+                    className="grid grid-cols-2 gap-1.5 sm:grid-cols-4"
+                  >
+                    {ACCENT_PRESETS.map((preset) => {
+                      const isSelected = accentColor === preset.id;
+                      const swatchColor =
+                        themeMode === "dark" ||
+                        (themeMode === "system" && systemIsDark)
+                          ? preset.dark
+                          : preset.light;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => handleSelectAccent(preset.id)}
+                          className={`flex items-center gap-2 rounded-md border px-2.5 py-2 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-primary ${
+                            isSelected
+                              ? "border-primary bg-primary/10 text-foreground"
+                              : "border-border bg-surface/60 text-muted hover:bg-secondary/60 hover:text-foreground"
+                          }`}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="size-3.5 shrink-0 rounded-full ring-1 ring-black/15"
+                            style={{ backgroundColor: swatchColor }}
+                          />
+                          <span className="truncate">{preset.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface/60 px-3 py-2">
+                    <label
+                      htmlFor={customColorId}
+                      className="text-xs font-medium text-foreground"
+                    >
+                      Custom color
                     </label>
-
-                    <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-border px-3 py-2 transition-colors hover:bg-secondary/40">
+                    <div className="flex items-center gap-2">
                       <input
-                        type="radio"
-                        name={`${baseId}-import-mode`}
-                        value="replace"
-                        checked={importMode === "replace"}
-                        onChange={() => setImportMode("replace")}
-                        className="mt-0.5 accent-primary"
+                        id={customColorId}
+                        type="color"
+                        value={
+                          isValidHexColor(customHexInput)
+                            ? customHexInput
+                            : "#2563eb"
+                        }
+                        onChange={(e) =>
+                          handleSelectAccent(e.currentTarget.value)
+                        }
+                        aria-label="Pick custom accent color"
+                        className="h-7 w-9 cursor-pointer rounded border border-border bg-canvas p-0.5"
                       />
-                      <span className="space-y-0.5 text-xs">
-                        <span className="block font-medium text-foreground">
-                          Replace workspace
-                        </span>
-                        <span className="block text-muted">
-                          Replaces all current workspace data (documents,
-                          databases, Trash, Finance, Todos, Agent config &amp;
-                          sessions, and theme) with the contents of this file.
-                        </span>
-                      </span>
-                    </label>
-                  </fieldset>
+                      <input
+                        type="text"
+                        value={customHexInput}
+                        maxLength={7}
+                        spellCheck={false}
+                        aria-label="Custom accent hex code"
+                        placeholder="#2563eb"
+                        onChange={(e) => {
+                          const val = e.currentTarget.value;
+                          setCustomHexInput(val);
+                          if (isValidHexColor(val)) {
+                            handleSelectAccent(val);
+                          }
+                        }}
+                        className="h-7 w-22 rounded-md border border-border bg-canvas px-2 font-mono text-xs text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+                      />
+                    </div>
+                  </div>
+                </section>
 
-                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                {/* Menus Visibility Section */}
+                <section className="space-y-3 rounded-lg border border-border bg-canvas/50 p-4">
+                  <div className="space-y-0.5">
+                    <h3 className="text-sm font-semibold text-foreground">
+                      Menus
+                    </h3>
+                    <p className="text-xs text-muted">
+                      Show or hide sections in the left sidebar. Hiding a menu
+                      does not delete any content.
+                    </p>
+                  </div>
+
+                  <div className="divide-y divide-border rounded-md border border-border bg-surface/60">
+                    {(
+                      [
+                        {
+                          id: "docs" as const,
+                          label: "Docs",
+                          description: "Documents and inline databases",
+                          icon: "document" as const,
+                        },
+                        {
+                          id: "finance" as const,
+                          label: "Finance",
+                          description: "Accounts, transactions, and recurring rules",
+                          icon: "wallet" as const,
+                        },
+                        {
+                          id: "todos" as const,
+                          label: "Todos",
+                          description: "Inbox, projects, tasks, and slots",
+                          icon: "check-circle" as const,
+                        },
+                      ] as const
+                    ).map((menu) => {
+                      const isVisible = !hiddenMenus.includes(menu.id);
+                      return (
+                        <div
+                          key={menu.id}
+                          className="flex items-center justify-between gap-3 px-3 py-2.5"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <Icon
+                              name={menu.icon}
+                              className="size-4 shrink-0 text-muted"
+                            />
+                            <div className="min-w-0">
+                              <p className="text-xs font-medium text-foreground">
+                                {menu.label}
+                              </p>
+                              <p className="truncate text-[11px] text-muted">
+                                {menu.description}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={isVisible}
+                            aria-label={`${isVisible ? "Hide" : "Show"} ${menu.label} menu`}
+                            onClick={() => handleToggleSidebarMenu(menu.id)}
+                            className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+                              isVisible ? "bg-primary" : "bg-border"
+                            }`}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className={`block size-4 rounded-full shadow-sm transition-transform ${
+                                isVisible
+                                  ? "translate-x-4 bg-primary-foreground"
+                                  : "translate-x-0 bg-canvas"
+                              }`}
+                            />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+
+                {/* Keyboard Shortcuts Section */}
+                <section className="rounded-lg border border-border bg-canvas/50 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-1">
+                      <h3 className="text-sm font-semibold text-foreground">
+                        Keyboard shortcuts
+                      </h3>
+                      <p className="text-xs text-muted">
+                        View all navigation, quick-create, and agent shortcuts
+                        (or press{" "}
+                        <kbd className="rounded border border-border bg-surface px-1 py-0.5 font-mono text-[10px] text-foreground">
+                          ?
+                        </kbd>{" "}
+                        anywhere).
+                      </p>
+                    </div>
                     <button
                       type="button"
                       onClick={() => {
-                        setStagedImport(null);
-                        setStagedFileName("");
-                        setImportError(null);
+                        dialogRef.current?.close();
+                        openKeyboardShortcutsDialog();
                       }}
-                      className="inline-flex h-8 items-center rounded-md border border-border px-3 text-xs font-medium text-muted transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-border bg-surface px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary"
                     >
-                      Cancel
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={handleApplyImport}
-                      className={`inline-flex h-8 items-center rounded-md px-3 text-xs font-medium transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 ${
-                        importMode === "replace"
-                          ? "bg-danger text-danger-foreground focus-visible:outline-danger"
-                          : "primary focus-visible:outline-primary"
-                      }`}
-                    >
-                      {importMode === "replace"
-                        ? "Replace workspace"
-                        : "Import data"}
+                      View shortcuts
                     </button>
                   </div>
-                </div>
-              )}
-            </section>
-            </>
+                </section>
+              </>
+            ) : (
+              <TrashSettingsPanel onFeedback={(msg) => setFeedback(msg)} />
             )}
           </div>
         </div>

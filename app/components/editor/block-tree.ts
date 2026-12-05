@@ -18,6 +18,56 @@ export function placeCaretAtEnd(el: HTMLElement) {
   selection.addRange(range);
 }
 
+/** Returns true when the collapsed caret is at the very beginning of `el`. */
+export function isCaretAtStart(el: HTMLElement): boolean {
+  const selection = window.getSelection();
+  if (!selection || selection.rangeCount === 0 || !selection.isCollapsed) {
+    return false;
+  }
+  const caretRange = selection.getRangeAt(0);
+  if (!el.contains(caretRange.startContainer)) return false;
+
+  const beforeRange = document.createRange();
+  beforeRange.setStart(el, 0);
+  beforeRange.setEnd(caretRange.startContainer, caretRange.startOffset);
+  return beforeRange.toString().length === 0;
+}
+
+/** Focuses `el` and places a collapsed caret at the exact plain-text character offset. */
+export function placeCaretAtTextOffset(el: HTMLElement, targetOffset: number) {
+  el.focus();
+  const selection = window.getSelection();
+  if (!selection) return;
+
+  if (targetOffset <= 0) {
+    const range = document.createRange();
+    range.setStart(el, 0);
+    range.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return;
+  }
+
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let remaining = targetOffset;
+  let currentNode = walker.nextNode();
+  while (currentNode) {
+    const len = currentNode.textContent?.length ?? 0;
+    if (remaining <= len) {
+      const range = document.createRange();
+      range.setStart(currentNode, remaining);
+      range.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return;
+    }
+    remaining -= len;
+    currentNode = walker.nextNode();
+  }
+
+  placeCaretAtEnd(el);
+}
+
 export function isImeConfirming(event: React.KeyboardEvent): boolean {
   return event.nativeEvent.isComposing || event.keyCode === 229;
 }

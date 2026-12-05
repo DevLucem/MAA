@@ -24,7 +24,6 @@ const BLOCK_TYPE_LABELS: Record<BlockType, string> = {
   columns: "Columns",
   bookmark: "Bookmark",
   "todo-embed": "Tasks embed",
-  routine: "Routine",
 };
 
 interface LinkBlockDialogProps {

@@ -11,15 +11,12 @@ import {
 } from "react";
 import type { NotionColor } from "./database-types";
 import { formatPlainDate, todayPlainDate } from "./database-types";
-import {
-  type ImportMode,
-  prepareTodosImport,
-  type WorkspaceTodosExport,
-} from "./docs-transfer";
+import type { WorkspaceTodosExport } from "./docs-transfer";
 import {
   prepareProjectImport,
   type ProjectExportBundle,
 } from "./entity-transfer";
+import type { MoveTreeTarget } from "../components/sidebar/useSidebarTreeDrag";
 import { createId } from "./docs-utils";
 import {
   collectProjectSubtree,
@@ -54,6 +51,7 @@ export interface CreateTaskInput {
   priority?: TodoPriority;
   dueDate?: string;
   dueTime?: string;
+  dueEndTime?: string;
   recurrence?: TodoRecurrence;
   labels?: string[];
 }
@@ -69,6 +67,7 @@ export type TaskPatch = Partial<
     | "priority"
     | "dueDate"
     | "dueTime"
+    | "dueEndTime"
     | "recurrence"
     | "labels"
     | "order"
@@ -145,6 +144,7 @@ interface TodosContextValue {
   getTask: (id: string) => TodoTask | undefined;
   createProject: (input: CreateProjectInput) => TodoProject;
   updateProject: (id: string, patch: ProjectPatch) => void;
+  moveProject: (projectId: string, target: MoveTreeTarget) => boolean;
   toggleProjectFavorite: (id: string) => void;
   moveProjectToTrash: (id: string) => void;
   restoreProjects: (ids: string[]) => number;
@@ -212,10 +212,6 @@ interface TodosContextValue {
   toast: TodoToast | null;
   dismissToast: () => void;
   getExportSnapshot: () => WorkspaceTodosExport;
-  importTodos: (
-    data: WorkspaceTodosExport,
-    mode: ImportMode
-  ) => { projectsCount: number; tasksCount: number; labelsCount: number };
   importProject: (bundle: ProjectExportBundle) => {
     rootProject: TodoProject | null;
     projectsCount: number;
@@ -470,6 +466,73 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       return repairProjectHierarchy(next);
     });
   }, []);
+
+  const moveProject = useCallback(
+    (projectId: string, target: MoveTreeTarget): boolean => {
+      const source = allProjectsById.get(projectId);
+      if (!source || source.trashedAt) return false;
+
+      let nextParentId: string | undefined;
+      if (target.type === "root") {
+        nextParentId = undefined;
+      } else {
+        const targetProj = allProjectsById.get(target.targetId);
+        if (!targetProj || targetProj.trashedAt) return false;
+        const subtree = collectProjectSubtree(allProjects, projectId);
+        if (subtree.has(target.targetId)) return false;
+        nextParentId =
+          target.placement === "inside" ? targetProj.id : targetProj.parentId;
+      }
+
+      setAllProjects((prev) => {
+        const siblings = prev
+          .filter(
+            (p) =>
+              !p.trashedAt &&
+              p.id !== projectId &&
+              (p.parentId ?? undefined) === nextParentId
+          )
+          .sort(
+            (a, b) => a.order - b.order || a.createdAt.localeCompare(b.createdAt)
+          );
+
+        let insertIdx = siblings.length;
+        if (target.type === "root") {
+          insertIdx = target.position === "start" ? 0 : siblings.length;
+        } else if (target.placement !== "inside") {
+          const idx = siblings.findIndex((p) => p.id === target.targetId);
+          if (idx !== -1) {
+            insertIdx = target.placement === "before" ? idx : idx + 1;
+          }
+        }
+
+        const orderedIds = siblings.map((p) => p.id);
+        orderedIds.splice(insertIdx, 0, projectId);
+        const orderById = new Map(orderedIds.map((id, i) => [id, i]));
+
+        const next = prev.map((p) => {
+          if (p.id === projectId) {
+            const updated: TodoProject = {
+              ...p,
+              order: orderById.get(p.id) ?? 0,
+            };
+            if (nextParentId) updated.parentId = nextParentId;
+            else delete updated.parentId;
+            return updated;
+          }
+          const newOrder = orderById.get(p.id);
+          if (newOrder !== undefined && newOrder !== p.order) {
+            return { ...p, order: newOrder };
+          }
+          return p;
+        });
+
+        return repairProjectHierarchy(next);
+      });
+      return true;
+    },
+    [allProjects, allProjectsById]
+  );
 
   const toggleProjectFavorite = useCallback((id: string) => {
     setAllProjects((prev) =>
@@ -787,6 +850,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
             ) || undefined
           : undefined);
       const dueTime = dueDate ? normalizeDueTime(input.dueTime) : undefined;
+      const dueEndTime = dueTime ? normalizeDueTime(input.dueEndTime) : undefined;
       const cleanLabels = Array.from(
         new Set((input.labels ?? []).map(normalizeLabelName).filter(Boolean))
       );
@@ -817,6 +881,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
         ...(parent ? { parentId: parent.id } : {}),
         ...(dueDate ? { dueDate } : {}),
         ...(dueTime ? { dueTime } : {}),
+        ...(dueEndTime ? { dueEndTime } : {}),
         ...(recurrence ? { recurrence } : {}),
       };
 
@@ -877,6 +942,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
             } else {
               delete next.dueDate;
               delete next.dueTime;
+              delete next.dueEndTime;
               if (!("recurrence" in patch) || !patch.recurrence) {
                 delete next.recurrence;
               }
@@ -886,8 +952,19 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
             const normTime = next.dueDate
               ? normalizeDueTime(patch.dueTime)
               : undefined;
-            if (normTime) next.dueTime = normTime;
-            else delete next.dueTime;
+            if (normTime) {
+              next.dueTime = normTime;
+            } else {
+              delete next.dueTime;
+              delete next.dueEndTime;
+            }
+          }
+          if ("dueEndTime" in patch) {
+            const normEnd = next.dueTime
+              ? normalizeDueTime(patch.dueEndTime)
+              : undefined;
+            if (normEnd) next.dueEndTime = normEnd;
+            else delete next.dueEndTime;
           }
           if ("recurrence" in patch) {
             const normRec = normalizeRecurrence(patch.recurrence);
@@ -1466,35 +1543,6 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
     [allLabels, allProjects, allSections, allSlots, allTasks]
   );
 
-  const importTodos = useCallback(
-    (data: WorkspaceTodosExport, mode: ImportMode) => {
-      const next = prepareTodosImport(
-        {
-          projects: allProjects,
-          sections: allSections,
-          labels: allLabels,
-          tasks: allTasks,
-          slots: allSlots,
-        },
-        data,
-        mode
-      );
-
-      setAllProjects(next.projects);
-      setAllSections(next.sections);
-      setAllLabels(next.labels);
-      setAllTasks(next.tasks);
-      setAllSlots(next.slots ?? []);
-
-      return {
-        projectsCount: data.projects.length,
-        tasksCount: data.tasks.length,
-        labelsCount: data.labels.length,
-      };
-    },
-    [allLabels, allProjects, allSections, allSlots, allTasks]
-  );
-
   const importProject = useCallback(
     (bundle: ProjectExportBundle) => {
       const next = prepareProjectImport(
@@ -1542,6 +1590,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       getTask,
       createProject,
       updateProject,
+      moveProject,
       toggleProjectFavorite,
       moveProjectToTrash,
       restoreProjects,
@@ -1582,7 +1631,6 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       toast,
       dismissToast,
       getExportSnapshot,
-      importTodos,
       importProject,
     }),
     [
@@ -1604,6 +1652,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       getTask,
       createProject,
       updateProject,
+      moveProject,
       toggleProjectFavorite,
       moveProjectToTrash,
       restoreProjects,
@@ -1644,7 +1693,6 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       toast,
       dismissToast,
       getExportSnapshot,
-      importTodos,
       importProject,
     ]
   );

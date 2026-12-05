@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useId, useMemo, useState } from "react";
+import type React from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Icon } from "../assets/icons";
 import {
   buildTodoProjectSlugHref,
@@ -10,17 +11,34 @@ import {
   isSameLogicalPathname,
 } from "../lib/entity-urls";
 import { useTodos } from "../lib/todos-store";
-import { updateUiPrefs, useUiPrefs } from "../lib/ui-prefs";
 import {
   buildProjectTree,
+  collectProjectSubtree,
   getProjectAncestors,
   projectDisplayName,
   type TodoProject,
 } from "../lib/todos-utils";
+import { updateUiPrefs, useUiPrefs } from "../lib/ui-prefs";
 import { ItemIcon } from "./ItemIcon";
+import {
+  type MoveTreeTarget,
+  useSidebarTreeDrag,
+} from "./sidebar/useSidebarTreeDrag";
 
 function getRowIndent(level: number): string {
   return `${1 + level * 0.75}rem`;
+}
+
+function getDropRowClass(
+  itemId: string,
+  dropTarget: MoveTreeTarget | null
+): string {
+  if (!dropTarget || dropTarget.type !== "item" || dropTarget.targetId !== itemId) {
+    return "";
+  }
+  if (dropTarget.placement === "before") return "border-t-2 border-primary";
+  if (dropTarget.placement === "after") return "border-b-2 border-primary";
+  return "bg-secondary ring-2 ring-primary";
 }
 
 interface ProjectTreeNodeProps {
@@ -30,8 +48,22 @@ interface ProjectTreeNodeProps {
   pathname: string;
   collapsedIds: Set<string>;
   countByProject: Map<string, number>;
+  draggedId: string | null;
+  dropTarget: MoveTreeTarget | null;
+  grabbedId: string | null;
   onToggle: (id: string) => void;
   onAddTask: (projectId: string) => void;
+  onStartPointerDrag: (
+    projectId: string,
+    event: React.PointerEvent<HTMLElement>,
+    fromHandle: boolean
+  ) => void;
+  onRegisterHandleRef: (id: string, el: HTMLButtonElement | null) => void;
+  onHandleKeyDown: (
+    project: TodoProject,
+    event: React.KeyboardEvent<HTMLButtonElement>
+  ) => void;
+  onHandleBlur: (projectId: string) => void;
   onNavigate?: () => void;
 }
 
@@ -42,10 +74,18 @@ function ProjectTreeNode({
   pathname,
   collapsedIds,
   countByProject,
+  draggedId,
+  dropTarget,
+  grabbedId,
   onToggle,
   onAddTask,
+  onStartPointerDrag,
+  onRegisterHandleRef,
+  onHandleKeyDown,
+  onHandleBlur,
   onNavigate,
 }: ProjectTreeNodeProps) {
+  const handleRef = useRef<HTMLButtonElement>(null);
   const children = childrenByParent.get(project.id) ?? [];
   const hasChildren = children.length > 0;
   const isExpanded = !collapsedIds.has(project.id);
@@ -53,15 +93,26 @@ function ProjectTreeNode({
   const isActive = extractTodoProjectIdFromPathname(pathname) === project.id;
   const name = projectDisplayName(project);
   const count = countByProject.get(project.id) ?? 0;
+  const isBeingDragged = draggedId === project.id;
+  const isGrabbed = grabbedId === project.id;
+
+  useEffect(() => {
+    onRegisterHandleRef(project.id, handleRef.current);
+    return () => onRegisterHandleRef(project.id, null);
+  }, [onRegisterHandleRef, project.id]);
 
   return (
     <li>
       <div
+        data-tree-drop-id={project.id}
+        onPointerDown={(e) => onStartPointerDrag(project.id, e, false)}
         className={`group flex items-center gap-0.5 rounded-md pe-1 transition-colors ${
           isActive
             ? "bg-secondary font-medium text-foreground"
             : "text-muted hover:bg-secondary/70 hover:text-foreground"
-        }`}
+        } ${isBeingDragged ? "opacity-50" : ""} ${
+          isGrabbed ? "ring-2 ring-primary" : ""
+        } ${getDropRowClass(project.id, dropTarget)}`}
         style={{ paddingInlineStart: getRowIndent(depth) }}
       >
         {hasChildren ? (
@@ -85,6 +136,7 @@ function ProjectTreeNode({
 
         <Link
           href={href}
+          draggable={false}
           onClick={onNavigate}
           aria-current={isActive ? "page" : undefined}
           className="flex min-w-0 flex-1 items-center gap-1.5 rounded py-1.5 text-sm focus-visible:outline-2 focus-visible:outline-primary"
@@ -129,6 +181,27 @@ function ProjectTreeNode({
         )}
 
         <button
+          ref={handleRef}
+          type="button"
+          aria-label={`Reorder or nest ${name}`}
+          aria-pressed={isGrabbed}
+          title="Drag to reorder or nest"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            onStartPointerDrag(project.id, e, true);
+          }}
+          onKeyDown={(e) => onHandleKeyDown(project, e)}
+          onBlur={() => onHandleBlur(project.id)}
+          className={`doc-drag-handle inline-flex size-6 shrink-0 cursor-grab items-center justify-center rounded text-muted transition-opacity hover:bg-secondary hover:text-foreground focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-primary active:cursor-grabbing ${
+            isGrabbed
+              ? "opacity-100 text-primary"
+              : "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+          }`}
+        >
+          <Icon name="grip" className="size-3.5" />
+        </button>
+
+        <button
           type="button"
           aria-label={`Add task to ${name}`}
           title="Add task"
@@ -150,8 +223,15 @@ function ProjectTreeNode({
               pathname={pathname}
               collapsedIds={collapsedIds}
               countByProject={countByProject}
+              draggedId={draggedId}
+              dropTarget={dropTarget}
+              grabbedId={grabbedId}
               onToggle={onToggle}
               onAddTask={onAddTask}
+              onStartPointerDrag={onStartPointerDrag}
+              onRegisterHandleRef={onRegisterHandleRef}
+              onHandleKeyDown={onHandleKeyDown}
+              onHandleBlur={onHandleBlur}
               onNavigate={onNavigate}
             />
           ))}
@@ -161,9 +241,10 @@ function ProjectTreeNode({
   );
 }
 
-/** Collapsible Todoist-style Todos navigation section with Inbox and nested projects. */
+/** Collapsible Todoist-style Todos navigation section with Inbox and nested drag-and-drop projects. */
 export function TodosSidebar({ onNavigate }: { onNavigate?: () => void }) {
   const listId = useId();
+  const navRef = useRef<HTMLElement>(null);
   const pathname = usePathname();
   const {
     projects,
@@ -171,6 +252,7 @@ export function TodosSidebar({ onNavigate }: { onNavigate?: () => void }) {
     todayCount,
     overdueCount,
     countByProject,
+    moveProject,
     openQuickAdd,
     openProjectDialog,
   } = useTodos();
@@ -179,12 +261,13 @@ export function TodosSidebar({ onNavigate }: { onNavigate?: () => void }) {
   const expanded = uiPrefs.todosSectionExpanded ?? true;
   const collapsedIds = useMemo(
     () => new Set(uiPrefs.todosCollapsedIds ?? []),
-    [uiPrefs.todosCollapsedIds],
+    [uiPrefs.todosCollapsedIds]
   );
   const [userClosedOnPath, setUserClosedOnPath] = useState<{
     path: string;
     ids: Set<string>;
   }>({ path: "", ids: new Set() });
+  const [announcement, setAnnouncement] = useState("");
 
   const isTodosHome = pathname === "/todos";
   const isInbox = pathname === "/todos/inbox";
@@ -215,6 +298,51 @@ export function TodosSidebar({ onNavigate }: { onNavigate?: () => void }) {
     return changed ? next : collapsedIds;
   }, [activeProjectId, collapsedIds, pathname, projects, userClosedOnPath]);
 
+  const announce = useCallback((message: string) => {
+    setAnnouncement("");
+    requestAnimationFrame(() => setAnnouncement(message));
+  }, []);
+
+  const expandProjectBranch = useCallback((id: string) => {
+    updateUiPrefs((prev) => {
+      const next = new Set(prev.todosCollapsedIds ?? []);
+      next.delete(id);
+      return {
+        ...prev,
+        todosSectionExpanded: true,
+        todosCollapsedIds: Array.from(next),
+      };
+    });
+  }, []);
+
+  const isProjectDescendant = useCallback(
+    (candidateId: string, ancestorId: string) =>
+      collectProjectSubtree(projects, ancestorId).has(candidateId),
+    [projects]
+  );
+
+  const {
+    draggedId,
+    dropTarget,
+    grabbedId,
+    registerHandleRef,
+    handleStartPointerDrag,
+    handleKeyboardReorder,
+    handleHandleBlur,
+    handleNavClickCapture,
+  } = useSidebarTreeDrag({
+    items: projects,
+    roots,
+    childrenByParent,
+    navRef,
+    rootLabel: "Todos",
+    getLabel: projectDisplayName,
+    isDescendant: isProjectDescendant,
+    moveItem: moveProject,
+    onExpandItem: expandProjectBranch,
+    announce,
+  });
+
   const handleToggleProjectBranch = (id: string) => {
     const nextCollapsed = !effectiveCollapsedIds.has(id);
     updateUiPrefs((prev) => {
@@ -234,7 +362,12 @@ export function TodosSidebar({ onNavigate }: { onNavigate?: () => void }) {
   };
 
   return (
-    <nav aria-label="Todos" className="px-3 pb-3">
+    <nav
+      ref={navRef}
+      aria-label="Todos"
+      onClickCapture={handleNavClickCapture}
+      className="px-3 pb-3"
+    >
       <div
         className={`flex items-center gap-1 rounded-md px-1 py-1 transition-colors ${
           isTodosHome || (!expanded && isTodosRoute) ? "bg-secondary" : ""
@@ -350,6 +483,18 @@ export function TodosSidebar({ onNavigate }: { onNavigate?: () => void }) {
             </div>
           </li>
 
+          {draggedId && (
+            <li
+              data-tree-root-top
+              aria-hidden="true"
+              className={`h-2 rounded-sm transition-colors ${
+                dropTarget?.type === "root" && dropTarget.position === "start"
+                  ? "border-t-2 border-primary bg-primary/10"
+                  : ""
+              }`}
+            />
+          )}
+
           {roots.map((project) => (
             <ProjectTreeNode
               key={project.id}
@@ -359,16 +504,39 @@ export function TodosSidebar({ onNavigate }: { onNavigate?: () => void }) {
               pathname={pathname}
               collapsedIds={effectiveCollapsedIds}
               countByProject={countByProject}
+              draggedId={draggedId}
+              dropTarget={dropTarget}
+              grabbedId={grabbedId}
               onToggle={handleToggleProjectBranch}
               onAddTask={(projectId) => {
                 onNavigate?.();
                 openQuickAdd({ defaultProjectId: projectId });
               }}
+              onStartPointerDrag={handleStartPointerDrag}
+              onRegisterHandleRef={registerHandleRef}
+              onHandleKeyDown={handleKeyboardReorder}
+              onHandleBlur={handleHandleBlur}
               onNavigate={onNavigate}
             />
           ))}
+
+          {draggedId && (
+            <li
+              data-tree-root-bottom
+              aria-hidden="true"
+              className={`h-3 rounded-sm transition-colors ${
+                dropTarget?.type === "root" && dropTarget.position === "end"
+                  ? "border-b-2 border-primary bg-primary/10"
+                  : ""
+              }`}
+            />
+          )}
         </ul>
       )}
+
+      <span role="status" aria-live="polite" className="sr-only">
+        {announcement}
+      </span>
     </nav>
   );
 }

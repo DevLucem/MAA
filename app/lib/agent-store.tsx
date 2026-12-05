@@ -22,9 +22,7 @@ import {
   type HermesAgentConfig,
   type HermesAgentProfile,
   type HermesApprovalChoice,
-  normalizeAgentProfile,
   normalizeAgentProfiles,
-  normalizeAgentSessions,
   normalizeHermesConfig,
   sendHermesTurn,
   stopHermesRun,
@@ -37,7 +35,11 @@ import { updateUiPrefs, useUiPrefs } from "./ui-prefs";
 import { useTodayIsoDate } from "./use-client-date";
 import { useWorkspaceServer } from "./workspace-server-store";
 
-export type SettingsSectionId = "agent" | "data" | "trash";
+export type SettingsSectionId =
+  | "agent"
+  | "backups"
+  | "personalisation"
+  | "trash";
 export type AgentWidgetMode = "closed" | "floating" | "sidebar";
 
 function buildInitialSession(
@@ -99,14 +101,6 @@ interface AgentContextValue {
     id: string,
     updater: (session: AgentChatSession) => AgentChatSession
   ) => void;
-  importAgent: (
-    data: {
-      config: HermesAgentConfig;
-      agents?: HermesAgentProfile[];
-      sessions: AgentChatSession[];
-    },
-    mode: "merge" | "replace"
-  ) => { sessionsCount: number; configUpdated: boolean };
   isStreaming: boolean;
   activeRunId: string;
   setActiveRunId: (id: string) => void;
@@ -449,106 +443,6 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
       setSessions((prev) => prev.map((s) => (s.id === id ? updater(s) : s)));
     },
     []
-  );
-
-  const importAgent = useCallback(
-    (
-      data: {
-        config: HermesAgentConfig;
-        agents?: HermesAgentProfile[];
-        sessions: AgentChatSession[];
-      },
-      mode: "merge" | "replace"
-    ): { sessionsCount: number; configUpdated: boolean } => {
-      const normalizedSessions = normalizeAgentSessions(data.sessions);
-
-      if (mode === "replace") {
-        const nextAgents = normalizeAgentProfiles(data.agents, data.config);
-        setAgents(nextAgents);
-        const nextDefault =
-          nextAgents.find((a) => a.isDefault) ??
-          nextAgents[0] ??
-          DEFAULT_HERMES_AGENT;
-
-        const nextSessions =
-          normalizedSessions.length > 0
-            ? normalizedSessions
-            : [buildInitialSession("General Assistant", undefined, nextDefault.id)];
-        setSessions(nextSessions);
-        setActiveSessionId(nextSessions[0].id);
-
-        return {
-          sessionsCount: normalizedSessions.length,
-          configUpdated: true,
-        };
-      }
-
-      if (Array.isArray(data.agents) && data.agents.length > 0) {
-        const incomingAgents = data.agents
-          .map((item, idx) => normalizeAgentProfile(item, idx))
-          .filter((a): a is HermesAgentProfile => a !== null);
-        if (incomingAgents.length > 0) {
-          setAgents((prev) => {
-            const added: HermesAgentProfile[] = [];
-            for (const inc of incomingAgents) {
-              const isDuplicateDefault =
-                inc.username === DEFAULT_HERMES_AGENT.username &&
-                inc.baseUrl === DEFAULT_HERMES_CONFIG.baseUrl &&
-                inc.model === DEFAULT_HERMES_CONFIG.model &&
-                !inc.apiKey;
-              if (isDuplicateDefault) continue;
-              added.push({
-                ...inc,
-                id: createId(),
-                isDefault: false,
-              });
-            }
-            return added.length > 0
-              ? normalizeAgentProfiles([...prev, ...added])
-              : prev;
-          });
-        }
-      }
-
-      const meaningful = normalizedSessions.filter(
-        (s) => !(s.id === "default-session" && s.messages.length === 0)
-      );
-      const remapped: AgentChatSession[] = meaningful.map((s) => {
-        const freshId = createId();
-        return {
-          ...s,
-          id: freshId,
-          sessionKey: `maa-session-${freshId}`,
-          activeRunId: undefined,
-          messages: s.messages.map((m) => ({
-            ...m,
-            id: createId(),
-          })),
-        };
-      });
-
-      const base =
-        remapped.length > 0
-          ? sessions.filter(
-              (s) => !(s.id === "default-session" && s.messages.length === 0)
-            )
-          : sessions;
-      const nextSessions =
-        base.length > 0 || remapped.length > 0
-          ? [...base, ...remapped]
-          : [buildInitialSession("General Assistant", undefined, defaultAgent.id)];
-
-      setSessions(nextSessions);
-      if (!nextSessions.some((s) => s.id === activeSessionId)) {
-        setActiveSessionId(nextSessions[0].id);
-      }
-
-      return {
-        sessionsCount: remapped.length,
-        configUpdated: false,
-      };
-    },
-    [activeSessionId, defaultAgent.id, sessions, setActiveSessionId]
   );
 
   const workspaceSummaryContext = useMemo(() => {
@@ -985,7 +879,6 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
       renameSession,
       clearSessionMessages,
       updateSession,
-      importAgent,
       isStreaming,
       activeRunId,
       setActiveRunId,
@@ -1028,7 +921,6 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
       renameSession,
       clearSessionMessages,
       updateSession,
-      importAgent,
       isStreaming,
       activeRunId,
       runControlFeedback,
