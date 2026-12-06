@@ -35,7 +35,6 @@ import {
   sortTodoTasks,
   type TodoProject,
   type TodoSection,
-  type TodoSortBy,
   type TodoTask,
 } from "../../lib/todos-utils";
 import { useTodayIsoDate } from "../../lib/use-client-date";
@@ -367,7 +366,6 @@ function InlineTodoEmbedContent({
 
   const baseId = useId();
   const [cursorIso, setCursorIso] = useState<string | null>(null);
-  const [sortBy, setSortBy] = useState<TodoSortBy>("manual");
   const [showCompleted, setShowCompleted] = useState(false);
 
   const tabRefs = useRef<Record<TodoEmbedRange, HTMLButtonElement | null>>({
@@ -518,7 +516,7 @@ function InlineTodoEmbedContent({
     }
 
     for (const [iso, list] of openMap.entries()) {
-      openMap.set(iso, sortTodoTasks(list, sortBy));
+      openMap.set(iso, sortTodoTasks(list, "due"));
     }
     const sortDoneDesc = (a: TodoTask, b: TodoTask) =>
       (b.completedAt ?? b.updatedAt).localeCompare(
@@ -528,23 +526,17 @@ function InlineTodoEmbedContent({
       doneMap.set(iso, [...list].sort(sortDoneDesc));
     }
 
-    const effectiveProjectSort =
-      !section && sortBy === "manual" ? "due" : sortBy;
-
     return {
-      allOpenTasks: sortTodoTasks(openAllRaw, effectiveProjectSort),
+      allOpenTasks: sortTodoTasks(openAllRaw, "due"),
       allCompletedTasks: [...doneAllRaw].sort(sortDoneDesc),
-      overdueTasks: sortTodoTasks(overdue, sortBy),
-      scheduledNonOverdueOpen: sortTodoTasks(
-        scheduledNonOverdue,
-        effectiveProjectSort
-      ),
+      overdueTasks: sortTodoTasks(overdue, "due"),
+      scheduledNonOverdueOpen: sortTodoTasks(scheduledNonOverdue, "due"),
       openByDate: openMap,
       completedByDate: doneMap,
-      unscheduledOpen: sortTodoTasks(unschedOpen, sortBy),
+      unscheduledOpen: sortTodoTasks(unschedOpen, "due"),
       unscheduledCompleted: [...unschedDone].sort(sortDoneDesc),
     };
-  }, [embeddedSectionIds, project, section, sortBy, tasks, todayIso]);
+  }, [embeddedSectionIds, project, tasks, todayIso]);
 
   // Day computations
   const dayOpenTasks = useMemo(
@@ -931,8 +923,6 @@ function InlineTodoEmbedContent({
 
             <TodoViewOptionsButton
               compact
-              sortBy={sortBy}
-              onSortChange={setSortBy}
               showCompleted={showCompleted}
               onShowCompletedChange={setShowCompleted}
             />

@@ -18,6 +18,7 @@ import {
   getNextWeekMondayIso,
   getVisibleSlotTasksForDate,
   isSlotOverdue,
+  mergeScheduleEntries,
   projectDisplayName,
   shouldShowSlotOnDate,
   sortTodoSlots,
@@ -549,47 +550,51 @@ export function TodoWeekBoard({
             </div>
           </div>
 
-          {overdueSlots.length > 0 && (
-            <div className="space-y-2.5">
-              {overdueSlots.map((slot) => (
-                <TodoSlotCard
-                  key={slot.id}
-                  slot={slot}
-                  dateIso={todayIso}
-                  subtasksByParent={subtasksByParent}
-                  compact
-                  draggedTaskId={draggedTaskId}
-                  onTaskDragStart={setDraggedTaskId}
-                  onTaskDragEnd={() => {
-                    setDraggedTaskId(null);
-                    setHoverDateIso(null);
-                  }}
-                />
-              ))}
-            </div>
-          )}
-
-          {unslottedOverdueTasks.length > 0 && (
-            <div className="space-y-2.5">
-              {unslottedOverdueTasks.map((task) => (
-                <TodoWeekCard
-                  key={task.id}
-                  task={task}
-                  isOverdueColumn
-                  showProject={showProject}
-                  showSection={showSection}
-                  todayIso={todayIso}
-                  subtasks={subtasksByParent.get(task.id) ?? []}
-                  sectionById={sectionById}
-                  onDragStart={setDraggedTaskId}
-                  onDragEnd={() => {
-                    setDraggedTaskId(null);
-                    setHoverDateIso(null);
-                  }}
-                />
-              ))}
-            </div>
-          )}
+          {(() => {
+            const overdueEntries = mergeScheduleEntries(
+              overdueSlots,
+              unslottedOverdueTasks,
+              { dateIso: todayIso, taskById, includeDate: true }
+            );
+            if (overdueEntries.length === 0) return null;
+            return (
+              <div className="space-y-2.5">
+                {overdueEntries.map((entry) =>
+                  entry.kind === "slot" ? (
+                    <TodoSlotCard
+                      key={`slot-${entry.slot.id}`}
+                      slot={entry.slot}
+                      dateIso={todayIso}
+                      subtasksByParent={subtasksByParent}
+                      compact
+                      draggedTaskId={draggedTaskId}
+                      onTaskDragStart={setDraggedTaskId}
+                      onTaskDragEnd={() => {
+                        setDraggedTaskId(null);
+                        setHoverDateIso(null);
+                      }}
+                    />
+                  ) : (
+                    <TodoWeekCard
+                      key={`task-${entry.task.id}`}
+                      task={entry.task}
+                      isOverdueColumn
+                      showProject={showProject}
+                      showSection={showSection}
+                      todayIso={todayIso}
+                      subtasks={subtasksByParent.get(entry.task.id) ?? []}
+                      sectionById={sectionById}
+                      onDragStart={setDraggedTaskId}
+                      onDragEnd={() => {
+                        setDraggedTaskId(null);
+                        setHoverDateIso(null);
+                      }}
+                    />
+                  )
+                )}
+              </div>
+            );
+          })()}
         </section>
       )}
 
@@ -630,6 +635,10 @@ export function TodoWeekBoard({
         const dayTasks = [...openList, ...doneList].filter(
           (t) => !slottedIds.has(t.id)
         );
+        const dayEntries = mergeScheduleEntries(daySlots, dayTasks, {
+          dateIso: dayIso,
+          taskById,
+        });
         const isHover = hoverDateIso === dayIso;
 
         return (
@@ -678,45 +687,41 @@ export function TodoWeekBoard({
               </button>
             </div>
 
-            {daySlots.length > 0 && (
+            {dayEntries.length > 0 && (
               <div className="space-y-2.5">
-                {daySlots.map((slot) => (
-                  <TodoSlotCard
-                    key={slot.id}
-                    slot={slot}
-                    dateIso={dayIso}
-                    subtasksByParent={subtasksByParent}
-                    showCompleted={showCompleted}
-                    compact
-                    draggedTaskId={draggedTaskId}
-                    onTaskDragStart={setDraggedTaskId}
-                    onTaskDragEnd={() => {
-                      setDraggedTaskId(null);
-                      setHoverDateIso(null);
-                    }}
-                  />
-                ))}
-              </div>
-            )}
-
-            {dayTasks.length > 0 && (
-              <div className="space-y-2.5">
-                {dayTasks.map((task) => (
-                  <TodoWeekCard
-                    key={task.id}
-                    task={task}
-                    showProject={showProject}
-                    showSection={showSection}
-                    todayIso={todayIso}
-                    subtasks={subtasksByParent.get(task.id) ?? []}
-                    sectionById={sectionById}
-                    onDragStart={setDraggedTaskId}
-                    onDragEnd={() => {
-                      setDraggedTaskId(null);
-                      setHoverDateIso(null);
-                    }}
-                  />
-                ))}
+                {dayEntries.map((entry) =>
+                  entry.kind === "slot" ? (
+                    <TodoSlotCard
+                      key={`slot-${entry.slot.id}`}
+                      slot={entry.slot}
+                      dateIso={dayIso}
+                      subtasksByParent={subtasksByParent}
+                      showCompleted={showCompleted}
+                      compact
+                      draggedTaskId={draggedTaskId}
+                      onTaskDragStart={setDraggedTaskId}
+                      onTaskDragEnd={() => {
+                        setDraggedTaskId(null);
+                        setHoverDateIso(null);
+                      }}
+                    />
+                  ) : (
+                    <TodoWeekCard
+                      key={`task-${entry.task.id}`}
+                      task={entry.task}
+                      showProject={showProject}
+                      showSection={showSection}
+                      todayIso={todayIso}
+                      subtasks={subtasksByParent.get(entry.task.id) ?? []}
+                      sectionById={sectionById}
+                      onDragStart={setDraggedTaskId}
+                      onDragEnd={() => {
+                        setDraggedTaskId(null);
+                        setHoverDateIso(null);
+                      }}
+                    />
+                  )
+                )}
               </div>
             )}
 
@@ -886,6 +891,10 @@ export function TodoWeekList({
         const dayTasks = [...openList, ...doneList].filter(
           (t) => !slottedIds.has(t.id)
         );
+        const dayEntries = mergeScheduleEntries(daySlots, dayTasks, {
+          dateIso: dayIso,
+          taskById,
+        });
         const isHover = hoverDateIso === dayIso;
 
         return (
@@ -938,44 +947,40 @@ export function TodoWeekList({
               </button>
             </div>
 
-            {daySlots.length > 0 && (
-              <div className="space-y-2.5">
-                {daySlots.map((slot) => (
-                  <TodoSlotCard
-                    key={slot.id}
-                    slot={slot}
-                    dateIso={dayIso}
-                    subtasksByParent={subtasksByParent}
-                    showCompleted={showCompleted}
-                    draggedTaskId={draggedTaskId}
-                    onTaskDragStart={setDraggedTaskId}
-                    onTaskDragEnd={() => {
-                      setDraggedTaskId(null);
-                      setHoverDateIso(null);
-                    }}
-                  />
-                ))}
-              </div>
-            )}
-
-            {dayTasks.length > 0 && (
-              <div>
-                {dayTasks.map((task) => (
-                  <TodoTaskRow
-                    key={task.id}
-                    task={task}
-                    showProject={showProject}
-                    showSection={showSection}
-                    todayIso={todayIso}
-                    subtasks={subtasksByParent.get(task.id) ?? []}
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData("text/plain", task.id);
-                      e.dataTransfer.effectAllowed = "move";
-                      setDraggedTaskId(task.id);
-                    }}
-                  />
-                ))}
+            {dayEntries.length > 0 && (
+              <div className="space-y-2">
+                {dayEntries.map((entry) =>
+                  entry.kind === "slot" ? (
+                    <TodoSlotCard
+                      key={`slot-${entry.slot.id}`}
+                      slot={entry.slot}
+                      dateIso={dayIso}
+                      subtasksByParent={subtasksByParent}
+                      showCompleted={showCompleted}
+                      draggedTaskId={draggedTaskId}
+                      onTaskDragStart={setDraggedTaskId}
+                      onTaskDragEnd={() => {
+                        setDraggedTaskId(null);
+                        setHoverDateIso(null);
+                      }}
+                    />
+                  ) : (
+                    <TodoTaskRow
+                      key={`task-${entry.task.id}`}
+                      task={entry.task}
+                      showProject={showProject}
+                      showSection={showSection}
+                      todayIso={todayIso}
+                      subtasks={subtasksByParent.get(entry.task.id) ?? []}
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData("text/plain", entry.task.id);
+                        e.dataTransfer.effectAllowed = "move";
+                        setDraggedTaskId(entry.task.id);
+                      }}
+                    />
+                  )
+                )}
               </div>
             )}
 

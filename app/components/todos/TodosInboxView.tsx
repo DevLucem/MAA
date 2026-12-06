@@ -8,7 +8,6 @@ import { useTodos } from "../../lib/todos-store";
 import {
   getSectionAncestors,
   sortTodoTasks,
-  type TodoSortBy,
   type TodoTask,
   type TodoViewLayout,
 } from "../../lib/todos-utils";
@@ -29,7 +28,6 @@ export function TodosInboxView() {
   const { hydrated, sections, tasks, updateSection } = useTodos();
 
   const [layout, setLayout] = useState<TodoViewLayout>("list");
-  const [sortBy, setSortBy] = useState<TodoSortBy>("manual");
   const [showCompleted, setShowCompleted] = useState(false);
 
   const sectionRefs = useRef<Map<string, HTMLElement>>(new Map());
@@ -109,16 +107,16 @@ export function TodosInboxView() {
       }
 
       for (const [secId, list] of bySec.entries()) {
-        bySec.set(secId, sortTodoTasks(list, sortBy));
+        bySec.set(secId, sortTodoTasks(list, "due"));
       }
 
       return {
         openCount: openTop.length,
-        unsectionedOpen: sortTodoTasks(unsec, sortBy),
+        unsectionedOpen: sortTodoTasks(unsec, "due"),
         tasksBySection: bySec,
         completedTasks: doneTop,
       };
-    }, [inboxSections, sortBy, tasks]);
+    }, [inboxSections, tasks]);
 
   if (!hydrated) {
     return (
@@ -128,7 +126,7 @@ export function TodosInboxView() {
     );
   }
 
-  const canManualReorder = sortBy === "manual";
+  const canManualReorder = false;
   const emptyListFallback =
     openCount === 0 && inboxSections.length === 0 ? (
       <div className="rounded-xl border border-dashed border-border bg-surface/60 px-6 py-10 text-center">
@@ -154,8 +152,6 @@ export function TodosInboxView() {
         count={openCount}
         layout={layout}
         onLayoutChange={setLayout}
-        sortBy={sortBy}
-        onSortChange={setSortBy}
         showCompleted={showCompleted}
         onShowCompletedChange={setShowCompleted}
       />

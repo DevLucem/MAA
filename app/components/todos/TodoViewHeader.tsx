@@ -1,8 +1,8 @@
 "use client";
 
-import { type ReactNode, useId, useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { Icon } from "../../assets/icons";
-import type { TodoSortBy, TodoViewLayout } from "../../lib/todos-utils";
+import type { TodoViewLayout } from "../../lib/todos-utils";
 import { useDismissible } from "../../lib/use-dismissible";
 
 interface TodoViewHeaderProps {
@@ -11,8 +11,6 @@ interface TodoViewHeaderProps {
   count?: number;
   layout?: TodoViewLayout;
   onLayoutChange?: (layout: TodoViewLayout) => void;
-  sortBy?: TodoSortBy;
-  onSortChange?: (sortBy: TodoSortBy) => void;
   showCompleted?: boolean;
   onShowCompletedChange?: (show: boolean) => void;
   showSlots?: boolean;
@@ -22,20 +20,10 @@ interface TodoViewHeaderProps {
   rightExtras?: ReactNode;
 }
 
-const SORT_OPTIONS: ReadonlyArray<{ id: TodoSortBy; label: string }> = [
-  { id: "manual", label: "Manual" },
-  { id: "due", label: "Due date" },
-  { id: "priority", label: "Priority" },
-  { id: "title", label: "Name (A–Z)" },
-  { id: "created", label: "Recently added" },
-];
-
-/** Standalone View Options popover button (List/Board layout, Sort, Show completed, Slots). */
+/** Standalone View Options popover button (List/Board layout, Show completed, Slots). */
 export function TodoViewOptionsButton({
   layout,
   onLayoutChange,
-  sortBy,
-  onSortChange,
   showCompleted,
   onShowCompletedChange,
   showSlots,
@@ -47,8 +35,6 @@ export function TodoViewOptionsButton({
   TodoViewHeaderProps,
   | "layout"
   | "onLayoutChange"
-  | "sortBy"
-  | "onSortChange"
   | "showCompleted"
   | "onShowCompletedChange"
   | "showSlots"
@@ -58,13 +44,11 @@ export function TodoViewOptionsButton({
 > & { compact?: boolean }) {
   const [optionsOpen, setOptionsOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
-  const sortSelectId = useId();
 
   useDismissible(optionsOpen, [popoverRef], () => setOptionsOpen(false));
 
   if (
     !onLayoutChange &&
-    !onSortChange &&
     !onShowCompletedChange &&
     !onShowSlotsChange &&
     !onShowAllSlotOccurrencesChange
@@ -132,29 +116,6 @@ export function TodoViewOptionsButton({
             </div>
           )}
 
-          {sortBy && onSortChange && (
-            <div className="space-y-1.5">
-              <label
-                htmlFor={sortSelectId}
-                className="block text-[11px] font-semibold tracking-wider text-muted uppercase"
-              >
-                Sort by
-              </label>
-              <select
-                id={sortSelectId}
-                value={sortBy}
-                onChange={(e) => onSortChange(e.target.value as TodoSortBy)}
-                className="h-8 w-full rounded-md border border-border bg-surface px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-primary"
-              >
-                {SORT_OPTIONS.map((opt) => (
-                  <option key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
           {onShowCompletedChange && (
             <label className="flex cursor-pointer items-center justify-between gap-2 pt-0.5 text-xs text-foreground">
               <span>Completed tasks</span>
@@ -216,8 +177,6 @@ export function TodoViewHeader({
   count,
   layout,
   onLayoutChange,
-  sortBy,
-  onSortChange,
   showCompleted,
   onShowCompletedChange,
   rightExtras,
@@ -252,8 +211,6 @@ export function TodoViewHeader({
         <TodoViewOptionsButton
           layout={layout}
           onLayoutChange={onLayoutChange}
-          sortBy={sortBy}
-          onSortChange={onSortChange}
           showCompleted={showCompleted}
           onShowCompletedChange={onShowCompletedChange}
         />

@@ -8,6 +8,7 @@ import {
   getNextWeekMondayIso,
   getVisibleSlotTasksForDate,
   isSlotOverdue,
+  mergeScheduleEntries,
   PRIORITY_META,
   sortTodoSlots,
   type TodoPriority,
@@ -146,6 +147,16 @@ export function TodoOverdueSection({
     [overdueTasks, slottedOverdueTaskIds]
   );
 
+  const overdueEntries = useMemo(
+    () =>
+      mergeScheduleEntries(overdueSlots, unslottedOverdueTasks, {
+        dateIso: todayIso,
+        taskById,
+        includeDate: true,
+      }),
+    [overdueSlots, taskById, todayIso, unslottedOverdueTasks]
+  );
+
   const overdueIds = useMemo(
     () => overdueTasks.map((t) => t.id),
     [overdueTasks]
@@ -231,33 +242,25 @@ export function TodoOverdueSection({
       </div>
 
       {!collapsed && (
-        <div className="space-y-2.5 pt-1">
-          {overdueSlots.length > 0 && (
-            <div className="space-y-2.5">
-              {overdueSlots.map((slot) => (
-                <TodoSlotCard
-                  key={slot.id}
-                  slot={slot}
-                  dateIso={todayIso}
-                  subtasksByParent={subtasksByParent}
-                />
-              ))}
-            </div>
-          )}
-
-          {unslottedOverdueTasks.length > 0 && (
-            <div>
-              {unslottedOverdueTasks.map((task) => (
-                <TodoTaskRow
-                  key={task.id}
-                  task={task}
-                  showProject={showProject}
-                  showSection={showSection}
-                  todayIso={todayIso}
-                  subtasks={subtasksByParent.get(task.id) ?? []}
-                />
-              ))}
-            </div>
+        <div className="space-y-2 pt-1">
+          {overdueEntries.map((entry) =>
+            entry.kind === "slot" ? (
+              <TodoSlotCard
+                key={`slot-${entry.slot.id}`}
+                slot={entry.slot}
+                dateIso={todayIso}
+                subtasksByParent={subtasksByParent}
+              />
+            ) : (
+              <TodoTaskRow
+                key={`task-${entry.task.id}`}
+                task={entry.task}
+                showProject={showProject}
+                showSection={showSection}
+                todayIso={todayIso}
+                subtasks={subtasksByParent.get(entry.task.id) ?? []}
+              />
+            )
           )}
         </div>
       )}

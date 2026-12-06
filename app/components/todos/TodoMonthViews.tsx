@@ -14,6 +14,7 @@ import { useTodos } from "../../lib/todos-store";
 import { stripMarkdownLinks } from "../../lib/inline-links";
 import {
   getVisibleSlotTasksForDate,
+  mergeScheduleEntries,
   shouldShowSlotOnDate,
   sortTodoSlots,
   type TodoTask,
@@ -157,13 +158,44 @@ export function TodoMonthBoard({
 
         <div className="grid grid-cols-7">
           {gridCells.map((cell, idx) => {
+            const cellSlots = showSlots
+              ? sortTodoSlots(
+                  slots.filter((s) =>
+                    shouldShowSlotOnDate(
+                      s,
+                      cell.iso,
+                      taskById,
+                      todayIso,
+                      nowTimeHm,
+                      slotsOnlyNextOccurrence
+                    )
+                  )
+                )
+              : [];
+            const cellSlottedIds = new Set<string>();
+            for (const slot of cellSlots) {
+              for (const t of getVisibleSlotTasksForDate(
+                slot,
+                cell.iso,
+                taskById,
+                showCompleted
+              )) {
+                cellSlottedIds.add(t.id);
+              }
+            }
             const openList = openByDate.get(cell.iso) ?? [];
             const doneList = showCompleted
               ? (completedByDate.get(cell.iso) ?? [])
               : [];
-            const cellTasks = [...openList, ...doneList];
-            const visibleTasks = cellTasks.slice(0, 3);
-            const overflowCount = cellTasks.length - visibleTasks.length;
+            const cellTasks = [...openList, ...doneList].filter(
+              (t) => !cellSlottedIds.has(t.id)
+            );
+            const cellEntries = mergeScheduleEntries(cellSlots, cellTasks, {
+              dateIso: cell.iso,
+              taskById,
+            });
+            const visibleEntries = cellEntries.slice(0, 4);
+            const overflowCount = cellEntries.length - visibleEntries.length;
             const isToday = cell.iso === todayIso;
             const isHover = hoverDateIso === cell.iso;
             const isLastRow = idx >= gridCells.length - 7;
@@ -235,26 +267,15 @@ export function TodoMonthBoard({
                 </div>
 
                 <div className="space-y-1">
-                  {showSlots &&
-                    sortTodoSlots(
-                      slots.filter((s) =>
-                        shouldShowSlotOnDate(
-                          s,
-                          cell.iso,
-                          taskById,
-                          todayIso,
-                          nowTimeHm,
-                          slotsOnlyNextOccurrence
-                        )
-                      )
-                    )
-                      .slice(0, 2)
-                      .map((slot) => (
+                  {visibleEntries.map((entry) => {
+                    if (entry.kind === "slot") {
+                      const slot = entry.slot;
+                      return (
                         <button
-                          key={slot.id}
+                          key={`slot-${slot.id}`}
                           type="button"
                           onClick={() => onSelectDay(cell.iso)}
-                          className="flex w-full items-center gap-1 rounded border border-dashed border-border bg-surface/60 px-1.5 py-0.5 text-start text-[10px] font-medium text-foreground transition-colors hover:border-primary/60"
+                          className="flex w-full items-center gap-1 rounded border border-dashed border-border bg-surface/60 px-1.5 py-0.5 text-start text-[10px] font-normal text-muted transition-colors hover:border-primary/60 hover:text-foreground"
                         >
                           <Icon name="clock" className="size-2.5 shrink-0 text-primary" />
                           {slot.startTime && (
@@ -264,14 +285,15 @@ export function TodoMonthBoard({
                           )}
                           <span className="truncate">{slot.name}</span>
                         </button>
-                      ))}
-                  {visibleTasks.map((task) => {
+                      );
+                    }
+                    const task = entry.task;
                     const project = task.projectId
                       ? getProject(task.projectId)
                       : undefined;
                     return (
                       <div
-                        key={task.id}
+                        key={`task-${task.id}`}
                         draggable
                         onDragStart={(e) => {
                           e.dataTransfer.setData("text/plain", task.id);
@@ -613,6 +635,10 @@ export function TodoMonthList({
           const dayTasks = [...openList, ...doneList].filter(
             (t) => !slottedIds.has(t.id)
           );
+          const dayEntries = mergeScheduleEntries(daySlots, dayTasks, {
+            dateIso: dayIso,
+            taskById,
+          });
           const isHover = hoverDateIso === dayIso;
 
           return (
@@ -666,44 +692,40 @@ export function TodoMonthList({
                 </button>
               </div>
 
-              {daySlots.length > 0 && (
-                <div className="space-y-2.5">
-                  {daySlots.map((slot) => (
-                    <TodoSlotCard
-                      key={slot.id}
-                      slot={slot}
-                      dateIso={dayIso}
-                      subtasksByParent={subtasksByParent}
-                      showCompleted={showCompleted}
-                      draggedTaskId={draggedTaskId}
-                      onTaskDragStart={setDraggedTaskId}
-                      onTaskDragEnd={() => {
-                        setDraggedTaskId(null);
-                        setHoverDateIso(null);
-                      }}
-                    />
-                  ))}
-                </div>
-              )}
-
-              {dayTasks.length > 0 && (
-                <div>
-                  {dayTasks.map((task) => (
-                    <TodoTaskRow
-                      key={task.id}
-                      task={task}
-                      showProject={showProject}
-                      showSection={showSection}
-                      todayIso={todayIso}
-                      subtasks={subtasksByParent.get(task.id) ?? []}
-                      draggable
-                      onDragStart={(e) => {
-                        e.dataTransfer.setData("text/plain", task.id);
-                        e.dataTransfer.effectAllowed = "move";
-                        setDraggedTaskId(task.id);
-                      }}
-                    />
-                  ))}
+              {dayEntries.length > 0 && (
+                <div className="space-y-2">
+                  {dayEntries.map((entry) =>
+                    entry.kind === "slot" ? (
+                      <TodoSlotCard
+                        key={`slot-${entry.slot.id}`}
+                        slot={entry.slot}
+                        dateIso={dayIso}
+                        subtasksByParent={subtasksByParent}
+                        showCompleted={showCompleted}
+                        draggedTaskId={draggedTaskId}
+                        onTaskDragStart={setDraggedTaskId}
+                        onTaskDragEnd={() => {
+                          setDraggedTaskId(null);
+                          setHoverDateIso(null);
+                        }}
+                      />
+                    ) : (
+                      <TodoTaskRow
+                        key={`task-${entry.task.id}`}
+                        task={entry.task}
+                        showProject={showProject}
+                        showSection={showSection}
+                        todayIso={todayIso}
+                        subtasks={subtasksByParent.get(entry.task.id) ?? []}
+                        draggable
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData("text/plain", entry.task.id);
+                          e.dataTransfer.effectAllowed = "move";
+                          setDraggedTaskId(entry.task.id);
+                        }}
+                      />
+                    )
+                  )}
                 </div>
               )}
 

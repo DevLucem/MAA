@@ -349,8 +349,8 @@ export function TodoSlotCard({
         </div>
 
         <div
-          className={`w-full break-words font-semibold text-foreground ${
-            compact ? "text-xs" : "text-sm"
+          className={`w-full break-words font-normal text-muted/85 ${
+            compact ? "text-[11px]" : "text-xs"
           }`}
         >
           {slot.name}

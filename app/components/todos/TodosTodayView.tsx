@@ -22,10 +22,10 @@ import {
   formatDayHeader,
   getVisibleSlotTasksForDate,
   isOverdue,
+  mergeScheduleEntries,
   shouldShowSlotOnDate,
   sortTodoSlots,
   sortTodoTasks,
-  type TodoSortBy,
   type TodoTask,
   type TodoViewLayout,
 } from "../../lib/todos-utils";
@@ -114,7 +114,6 @@ export function TodosTodayView() {
   const showSlots = uiPrefs.todosShowSlots ?? true;
   const showAllSlotOccurrences = uiPrefs.todosShowAllSlotOccurrences ?? false;
   const slotsOnlyNextOccurrence = !showAllSlotOccurrences;
-  const [sortBy, setSortBy] = useState<TodoSortBy>("manual");
   const [showCompleted, setShowCompleted] = useState(false);
 
   const tabRefs = useRef<Record<TodosRangeTab, HTMLButtonElement | null>>({
@@ -202,7 +201,7 @@ export function TodosTodayView() {
     }
 
     for (const [iso, list] of openMap.entries()) {
-      openMap.set(iso, sortTodoTasks(list, sortBy));
+      openMap.set(iso, sortTodoTasks(list, "due"));
     }
     for (const [iso, list] of doneMap.entries()) {
       doneMap.set(
@@ -216,11 +215,11 @@ export function TodosTodayView() {
     }
 
     return {
-      overdueTasks: sortTodoTasks(overdue, sortBy),
+      overdueTasks: sortTodoTasks(overdue, "due"),
       openByDate: openMap,
       completedByDate: doneMap,
     };
-  }, [sortBy, tasks, todayIso]);
+  }, [tasks, todayIso]);
 
   const taskById = useMemo(
     () => new Map(tasks.map((t) => [t.id, t])),
@@ -277,6 +276,14 @@ export function TodosTodayView() {
   const dayUnslottedOpenTasks = useMemo(
     () => dayOpenTasks.filter((t) => !daySlottedTaskIds.has(t.id)),
     [dayOpenTasks, daySlottedTaskIds]
+  );
+  const dayScheduleEntries = useMemo(
+    () =>
+      mergeScheduleEntries(daySlots, dayUnslottedOpenTasks, {
+        dateIso: selectedIso,
+        taskById,
+      }),
+    [daySlots, dayUnslottedOpenTasks, selectedIso, taskById]
   );
   const dayCompletedTasks = useMemo(
     () => (selectedIso ? (completedByDate.get(selectedIso) ?? []) : []),
@@ -518,8 +525,6 @@ export function TodosTodayView() {
             </div>
 
             <TodoViewOptionsButton
-              sortBy={sortBy}
-              onSortChange={setSortBy}
               showCompleted={showCompleted}
               onShowCompletedChange={setShowCompleted}
               showSlots={showSlots}
@@ -664,43 +669,39 @@ export function TodosTodayView() {
                     </h2>
                   )}
 
-                  {daySlots.length > 0 && selectedIso && (
-                    <div className="space-y-3">
-                      {daySlots.map((slot) => (
-                        <TodoSlotCard
-                          key={slot.id}
-                          slot={slot}
-                          dateIso={selectedIso}
-                          subtasksByParent={subtasksByParent}
-                          showCompleted={showCompleted}
-                          draggedTaskId={dayDraggedTaskId}
-                          onTaskDragStart={setDayDraggedTaskId}
-                          onTaskDragEnd={() => {
-                            setDayDraggedTaskId(null);
-                            setDayDropHover(false);
-                          }}
-                        />
-                      ))}
-                    </div>
-                  )}
-
-                  {dayUnslottedOpenTasks.length > 0 && (
-                    <div>
-                      {dayUnslottedOpenTasks.map((task) => (
-                        <TodoTaskRow
-                          key={task.id}
-                          task={task}
-                          showProject
-                          todayIso={todayIso}
-                          subtasks={subtasksByParent.get(task.id) ?? []}
-                          draggable
-                          onDragStart={(e) => {
-                            e.dataTransfer.setData("text/plain", task.id);
-                            e.dataTransfer.effectAllowed = "move";
-                            setDayDraggedTaskId(task.id);
-                          }}
-                        />
-                      ))}
+                  {dayScheduleEntries.length > 0 && selectedIso && (
+                    <div className="space-y-2">
+                      {dayScheduleEntries.map((entry) =>
+                        entry.kind === "slot" ? (
+                          <TodoSlotCard
+                            key={`slot-${entry.slot.id}`}
+                            slot={entry.slot}
+                            dateIso={selectedIso}
+                            subtasksByParent={subtasksByParent}
+                            showCompleted={showCompleted}
+                            draggedTaskId={dayDraggedTaskId}
+                            onTaskDragStart={setDayDraggedTaskId}
+                            onTaskDragEnd={() => {
+                              setDayDraggedTaskId(null);
+                              setDayDropHover(false);
+                            }}
+                          />
+                        ) : (
+                          <TodoTaskRow
+                            key={`task-${entry.task.id}`}
+                            task={entry.task}
+                            showProject
+                            todayIso={todayIso}
+                            subtasks={subtasksByParent.get(entry.task.id) ?? []}
+                            draggable
+                            onDragStart={(e) => {
+                              e.dataTransfer.setData("text/plain", entry.task.id);
+                              e.dataTransfer.effectAllowed = "move";
+                              setDayDraggedTaskId(entry.task.id);
+                            }}
+                          />
+                        )
+                      )}
                     </div>
                   )}
 

@@ -29,7 +29,6 @@ import {
   PROJECT_COLORS,
   projectDisplayName,
   sortTodoTasks,
-  type TodoSortBy,
   type TodoTask,
   type TodoViewLayout,
 } from "../../lib/todos-utils";
@@ -87,7 +86,6 @@ export function TodosProjectView() {
     preserveOtherSearchParams: ["task"],
   });
 
-  const [sortBy, setSortBy] = useState<TodoSortBy>("manual");
   const [showCompleted, setShowCompleted] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
 
@@ -176,15 +174,15 @@ export function TodosProjectView() {
     }
 
     for (const [secId, list] of bySec.entries()) {
-      bySec.set(secId, sortTodoTasks(list, sortBy));
+      bySec.set(secId, sortTodoTasks(list, "due"));
     }
 
     return {
-      unsectionedOpen: sortTodoTasks(unsec, sortBy),
+      unsectionedOpen: sortTodoTasks(unsec, "due"),
       tasksBySection: bySec,
       completedTasks: doneTop,
     };
-  }, [projectId, projectSections, sortBy, tasks]);
+  }, [projectId, projectSections, tasks]);
 
   if (!hydrated) {
     return (
@@ -213,7 +211,7 @@ export function TodosProjectView() {
   }
 
   const layout: TodoViewLayout = project.viewLayout ?? "list";
-  const canManualReorder = sortBy === "manual";
+  const canManualReorder = false;
 
   return (
     <div
@@ -385,8 +383,6 @@ export function TodosProjectView() {
               onLayoutChange={(nextLayout) =>
                 updateProject(project.id, { viewLayout: nextLayout })
               }
-              sortBy={sortBy}
-              onSortChange={setSortBy}
               showCompleted={showCompleted}
               onShowCompletedChange={setShowCompleted}
             />

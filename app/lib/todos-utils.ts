@@ -2452,19 +2452,20 @@ export function shouldShowSlotOnDate(
   );
 }
 
-/** Resolves the tasks inside a slot that should be displayed on a given occurrence date `iso`. */
+/** Resolves the tasks inside a slot that should be displayed on a given occurrence date `iso`, sorted by expiry then priority. */
 export function getVisibleSlotTasksForDate(
   slot: TodoSlot,
   iso: string,
   taskById: ReadonlyMap<string, TodoTask>,
   showCompleted: boolean
 ): TodoTask[] {
-  const out: TodoTask[] = [];
+  const open: TodoTask[] = [];
+  const done: TodoTask[] = [];
   for (const id of slot.taskIds ?? []) {
     const task = taskById.get(id);
     if (!task || task.parentId) continue;
     if (task.completed) {
-      if (showCompleted) out.push(task);
+      if (showCompleted) done.push(task);
       continue;
     }
     if (
@@ -2475,22 +2476,138 @@ export function getVisibleSlotTasksForDate(
     ) {
       continue;
     }
-    out.push(task);
+    open.push(task);
   }
-  return out;
+  const sortedOpen = sortTodoTasks(open, "due");
+  if (done.length === 0) return sortedOpen;
+  const sortedDone = [...done].sort((a, b) =>
+    (b.completedAt ?? b.updatedAt).localeCompare(a.completedAt ?? a.updatedAt)
+  );
+  return [...sortedOpen, ...sortedDone];
 }
 
-/** Sorts slots chronologically by start time (untimed last), then order, then createdAt. */
+/** Sorts slots chronologically by start time (untimed last), then end time, then order, then createdAt. */
 export function sortTodoSlots(slots: TodoSlot[]): TodoSlot[] {
   return [...slots].sort((a, b) => {
     const at = a.startTime ?? "99:99";
     const bt = b.startTime ?? "99:99";
     if (at !== bt) return at.localeCompare(bt);
-    const ae = a.endTime ?? "99:99";
-    const be = b.endTime ?? "99:99";
+    const ae = a.endTime ?? a.startTime ?? "99:99";
+    const be = b.endTime ?? b.startTime ?? "99:99";
     if (ae !== be) return ae.localeCompare(be);
     return a.order - b.order || a.createdAt.localeCompare(b.createdAt);
   });
+}
+
+export type DayScheduleEntry =
+  | { kind: "slot"; slot: TodoSlot }
+  | { kind: "task"; task: TodoTask };
+
+/**
+ * Interleaves slots and unslotted tasks chronologically by expiry time (date -> startTime -> endTime),
+ * with priority (P1 -> P4) as secondary tie-breaker and completed tasks placed after open items.
+ */
+export function mergeScheduleEntries(
+  slots: TodoSlot[],
+  tasks: TodoTask[],
+  options?: {
+    dateIso?: string;
+    taskById?: ReadonlyMap<string, TodoTask>;
+    includeDate?: boolean;
+  }
+): DayScheduleEntry[] {
+  const includeDate = options?.includeDate ?? false;
+  const dateIso = options?.dateIso ?? "";
+  const taskById = options?.taskById;
+
+  const getSlotPriority = (slot: TodoSlot): number => {
+    if (!taskById) return 4;
+    let best = 4;
+    for (const id of slot.taskIds ?? []) {
+      const t = taskById.get(id);
+      if (!t || t.parentId || t.completed) continue;
+      if (
+        dateIso &&
+        t.recurrence &&
+        t.lastCompletedDate === dateIso &&
+        t.dueDate &&
+        t.dueDate > dateIso
+      ) {
+        continue;
+      }
+      if (t.priority < best) best = t.priority;
+    }
+    return best;
+  };
+
+  const getSlotDate = (slot: TodoSlot): string => {
+    if (!includeDate) return "";
+    if (!taskById) return slot.date || "9999-99-99";
+    let earliest: string | null = null;
+    for (const id of slot.taskIds ?? []) {
+      const t = taskById.get(id);
+      if (!t || t.parentId || t.completed || !t.dueDate) continue;
+      if (earliest === null || t.dueDate < earliest) earliest = t.dueDate;
+    }
+    return earliest ?? (slot.date || "9999-99-99");
+  };
+
+  interface KeyedEntry {
+    entry: DayScheduleEntry;
+    completed: number;
+    date: string;
+    startTime: string;
+    endTime: string;
+    priority: number;
+    order: number;
+    createdAt: string;
+  }
+
+  const keyed: KeyedEntry[] = [
+    ...slots.map((slot) => ({
+      entry: { kind: "slot" as const, slot },
+      completed: 0,
+      date: getSlotDate(slot),
+      startTime: slot.startTime ?? "99:99",
+      endTime: slot.endTime ?? slot.startTime ?? "99:99",
+      priority: getSlotPriority(slot),
+      order: slot.order,
+      createdAt: slot.createdAt,
+    })),
+    ...tasks.map((task) => ({
+      entry: { kind: "task" as const, task },
+      completed: task.completed ? 1 : 0,
+      date: includeDate ? (task.dueDate ?? "9999-99-99") : "",
+      startTime: task.dueTime ?? "99:99",
+      endTime: task.dueEndTime ?? task.dueTime ?? "99:99",
+      priority: task.priority,
+      order: task.order,
+      createdAt: task.createdAt,
+    })),
+  ];
+
+  keyed.sort((a, b) => {
+    if (a.completed !== b.completed) return a.completed - b.completed;
+    if (a.completed === 1 && b.completed === 1) {
+      // Preserve relative order for completed tasks
+      return 0;
+    }
+    if (includeDate && a.date !== b.date) {
+      return a.date.localeCompare(b.date);
+    }
+    if (a.startTime !== b.startTime) {
+      return a.startTime.localeCompare(b.startTime);
+    }
+    if (a.endTime !== b.endTime) {
+      return a.endTime.localeCompare(b.endTime);
+    }
+    if (a.priority !== b.priority) {
+      return a.priority - b.priority;
+    }
+    return a.order - b.order || a.createdAt.localeCompare(b.createdAt);
+  });
+
+  return keyed.map((k) => k.entry);
 }
 
 const titleCollator = new Intl.Collator(undefined, {
@@ -2498,7 +2615,7 @@ const titleCollator = new Intl.Collator(undefined, {
   sensitivity: "base",
 });
 
-/** Sorts tasks according to Todoist sort modes. */
+/** Sorts tasks according to Todoist sort modes. Default ("due") orders by earliest expiry (date, time, endTime) then priority (P1 -> P4). */
 export function sortTodoTasks(tasks: TodoTask[], sortBy: TodoSortBy): TodoTask[] {
   const copy = [...tasks];
   copy.sort((a, b) => {
@@ -2507,6 +2624,12 @@ export function sortTodoTasks(tasks: TodoTask[], sortBy: TodoSortBy): TodoTask[]
       const ad = a.dueDate ?? "9999-99-99";
       const bd = b.dueDate ?? "9999-99-99";
       if (ad !== bd) return ad.localeCompare(bd);
+      const at = a.dueTime ?? "99:99";
+      const bt = b.dueTime ?? "99:99";
+      if (at !== bt) return at.localeCompare(bt);
+      const ae = a.dueEndTime ?? a.dueTime ?? "99:99";
+      const be = b.dueEndTime ?? b.dueTime ?? "99:99";
+      if (ae !== be) return ae.localeCompare(be);
       return a.order - b.order;
     }
     if (sortBy === "due") {
@@ -2516,8 +2639,11 @@ export function sortTodoTasks(tasks: TodoTask[], sortBy: TodoSortBy): TodoTask[]
       const at = a.dueTime ?? "99:99";
       const bt = b.dueTime ?? "99:99";
       if (at !== bt) return at.localeCompare(bt);
+      const ae = a.dueEndTime ?? a.dueTime ?? "99:99";
+      const be = b.dueEndTime ?? b.dueTime ?? "99:99";
+      if (ae !== be) return ae.localeCompare(be);
       if (a.priority !== b.priority) return a.priority - b.priority;
-      return a.order - b.order;
+      return a.order - b.order || a.createdAt.localeCompare(b.createdAt);
     }
     if (sortBy === "title") {
       return (
