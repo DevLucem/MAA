@@ -794,6 +794,7 @@ export async function submitHermesRunApproval(
   runId: string,
   choice: HermesApprovalChoice,
   options?: {
+    requestId?: string;
     approvalId?: string;
     reason?: string;
     sessionKey?: string;
@@ -804,12 +805,13 @@ export async function submitHermesRunApproval(
     `/v1/runs/${encodeURIComponent(runId)}/approval`,
     options?.sessionKey
   );
+  const requestId = options?.requestId || options?.approvalId;
   const response = await fetch(url, {
     method: "POST",
     headers,
     body: JSON.stringify({
       choice,
-      ...(options?.approvalId ? { approval_id: options.approvalId } : {}),
+      ...(requestId ? { request_id: requestId } : {}),
       ...(options?.reason ? { reason: options.reason } : {}),
     }),
   });
@@ -919,10 +921,92 @@ function extractTextFromUnknownResponse(data: Record<string, unknown>): string {
   return "";
 }
 
+function pickString(
+  sources: Array<Record<string, unknown> | null | undefined>,
+  keys: string[]
+): string | undefined {
+  for (const source of sources) {
+    if (!source) continue;
+    for (const key of keys) {
+      const val = source[key];
+      if (typeof val === "string" && val.trim()) {
+        return val.trim();
+      }
+    }
+  }
+  return undefined;
+}
+
+function getApprovalSources(
+  parsed: Record<string, unknown>
+): Array<Record<string, unknown>> {
+  const sources: Array<Record<string, unknown>> = [parsed];
+  for (const key of ["approval", "pending_approval", "data", "payload"]) {
+    const nested = parsed[key];
+    if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+      sources.push(nested as Record<string, unknown>);
+    }
+  }
+  return sources;
+}
+
+function isApprovalPromptEvent(
+  evtType: string,
+  parsed: Record<string, unknown>
+): boolean {
+  const normalizedEvt = evtType.toLowerCase();
+  const isResolvedEvt =
+    normalizedEvt.includes("resolved") ||
+    normalizedEvt.includes("granted") ||
+    normalizedEvt.includes("approved") ||
+    normalizedEvt.includes("denied") ||
+    normalizedEvt.includes("completed");
+  if (isResolvedEvt) return false;
+
+  return (
+    normalizedEvt.includes("approval") ||
+    parsed.status === "waiting_approval" ||
+    parsed.status === "waiting_for_approval" ||
+    parsed.requires_approval === true ||
+    Boolean(parsed.pending_approval && typeof parsed.pending_approval === "object")
+  );
+}
+
+function buildApprovalInteraction(
+  parsed: Record<string, unknown>,
+  fallbackRunId?: string,
+  fallbackPrompt = "Hermes requests your approval before executing this tool action."
+): PendingRunInteraction {
+  const sources = getApprovalSources(parsed);
+  const explicitRunId = pickString(sources, ["run_id", "runId"]);
+  const activeRunId =
+    explicitRunId ||
+    fallbackRunId ||
+    (typeof parsed.id === "string" && parsed.id) ||
+    "current";
+  const approvalId = pickString(sources, [
+    "request_id",
+    "requestId",
+    "approval_id",
+    "approvalId",
+  ]);
+  return {
+    type: "approval",
+    runId: activeRunId,
+    approvalId,
+    prompt:
+      pickString(sources, ["prompt", "description", "message", "reason"]) ||
+      fallbackPrompt,
+    toolName: pickString(sources, ["tool", "tool_name", "toolName"]),
+    command: pickString(sources, ["command", "cmd", "input"]),
+  };
+}
+
 function processSseEventPayload(
   eventName: string | null,
   rawJson: string,
-  callbacks: StreamCallbacks
+  callbacks: StreamCallbacks,
+  streamContext?: { runId?: string }
 ) {
   const trimmed = rawJson.trim();
   if (!trimmed || trimmed === "[DONE]") return;
@@ -941,6 +1025,9 @@ function processSseEventPayload(
     (typeof parsed.runId === "string" && parsed.runId) ||
     (parsed.object === "run" && typeof parsed.id === "string" ? parsed.id : undefined);
   if (runId) {
+    if (streamContext) {
+      streamContext.runId = runId;
+    }
     callbacks.onRunId?.(runId);
   }
 
@@ -964,33 +1051,10 @@ function processSseEventPayload(
     "";
 
   // Check for approval or clarification prompts in /v1/runs stream
-  if (
-    evtType.includes("approval") ||
-    parsed.status === "waiting_approval" ||
-    parsed.requires_approval === true
-  ) {
-    const activeRunId = runId || (typeof parsed.id === "string" ? parsed.id : "current");
-    const approvalId =
-      (typeof parsed.approval_id === "string" && parsed.approval_id) ||
-      (typeof parsed.approvalId === "string" && parsed.approvalId) ||
-      undefined;
-    callbacks.onInteractionRequired?.({
-      type: "approval",
-      runId: activeRunId,
-      approvalId,
-      prompt:
-        (typeof parsed.prompt === "string" && parsed.prompt) ||
-        (typeof parsed.message === "string" && parsed.message) ||
-        "Hermes requests your approval before executing this tool action.",
-      toolName:
-        (typeof parsed.tool === "string" && parsed.tool) ||
-        (typeof parsed.tool_name === "string" && parsed.tool_name) ||
-        undefined,
-      command:
-        (typeof parsed.command === "string" && parsed.command) ||
-        (typeof parsed.input === "string" && parsed.input) ||
-        undefined,
-    });
+  if (isApprovalPromptEvent(evtType, parsed)) {
+    callbacks.onInteractionRequired?.(
+      buildApprovalInteraction(parsed, runId || streamContext?.runId)
+    );
     return;
   }
 
@@ -999,7 +1063,10 @@ function processSseEventPayload(
     parsed.status === "waiting_clarification" ||
     parsed.requires_clarification === true
   ) {
-    const activeRunId = runId || (typeof parsed.id === "string" ? parsed.id : "current");
+    const activeRunId =
+      runId ||
+      streamContext?.runId ||
+      (typeof parsed.id === "string" ? parsed.id : "current");
     callbacks.onInteractionRequired?.({
       type: "clarify",
       runId: activeRunId,
@@ -1355,17 +1422,14 @@ export async function sendHermesTurn(params: {
       callbacks.onResponseId?.(data.id);
     }
 
-    if (
-      data.status === "waiting_approval" ||
-      data.requires_approval === true
-    ) {
-      callbacks.onInteractionRequired?.({
-        type: "approval",
-        runId: runId || "current",
-        prompt:
-          (typeof data.prompt === "string" && data.prompt) ||
-          "Hermes requests your approval before proceeding.",
-      });
+    if (isApprovalPromptEvent("", data)) {
+      callbacks.onInteractionRequired?.(
+        buildApprovalInteraction(
+          data,
+          runId || headerRunId || undefined,
+          "Hermes requests your approval before proceeding."
+        )
+      );
     } else if (
       data.status === "waiting_clarification" ||
       data.requires_clarification === true
@@ -1399,6 +1463,9 @@ export async function sendHermesTurn(params: {
   const decoder = new TextDecoder();
   let buffer = "";
   let currentEvent: string | null = null;
+  const streamContext: { runId?: string } = {
+    runId: headerRunId || undefined,
+  };
 
   while (true) {
     const { value, done } = await reader.read();
@@ -1420,7 +1487,7 @@ export async function sendHermesTurn(params: {
       }
       if (trimmedLine.startsWith("data:")) {
         const dataPayload = trimmedLine.slice("data:".length).trim();
-        processSseEventPayload(currentEvent, dataPayload, callbacks);
+        processSseEventPayload(currentEvent, dataPayload, callbacks, streamContext);
       }
     }
   }
@@ -1429,7 +1496,8 @@ export async function sendHermesTurn(params: {
     processSseEventPayload(
       currentEvent,
       buffer.trim().slice("data:".length).trim(),
-      callbacks
+      callbacks,
+      streamContext
     );
   }
 }
@@ -1467,14 +1535,14 @@ async function pollOrStreamHermesRun(
       callbacks.onContentReplace?.(text);
     }
 
-    if (data.status === "waiting_approval" || data.requires_approval === true) {
-      callbacks.onInteractionRequired?.({
-        type: "approval",
-        runId,
-        prompt:
-          (typeof data.prompt === "string" && data.prompt) ||
-          "Hermes is waiting for tool approval.",
-      });
+    if (isApprovalPromptEvent("", data)) {
+      callbacks.onInteractionRequired?.(
+        buildApprovalInteraction(
+          data,
+          runId,
+          "Hermes is waiting for tool approval."
+        )
+      );
       return;
     }
     if (
