@@ -24,6 +24,7 @@ import {
   type TodoPriority,
   type TodoTask,
 } from "../../lib/todos-utils";
+import { useNowTimeHm } from "../../lib/use-client-date";
 import { useDismissible } from "../../lib/use-dismissible";
 import { stripMarkdownLinks } from "../../lib/inline-links";
 import { markdownToPreviewText } from "../../lib/rich-markdown";
@@ -61,6 +62,7 @@ export function TodoTaskRow({
   onDrop,
 }: TodoTaskRowProps) {
   const checkboxId = useId();
+  const nowTimeHm = useNowTimeHm();
   const {
     projects,
     sections,
@@ -110,8 +112,14 @@ export function TodoTaskRow({
 
   const dueInfo = useMemo(() => {
     if (!task.dueDate) return null;
-    return formatTodoDueLabel(task.dueDate, task.dueTime, todayIso, task.dueEndTime);
-  }, [task.dueDate, task.dueEndTime, task.dueTime, todayIso]);
+    return formatTodoDueLabel(
+      task.dueDate,
+      task.dueTime,
+      todayIso,
+      task.dueEndTime,
+      task.completed ? null : nowTimeHm
+    );
+  }, [nowTimeHm, task.completed, task.dueDate, task.dueEndTime, task.dueTime, todayIso]);
 
   const completedSubtaskCount = subtasks.filter((s) => s.completed).length;
   const commentCount = task.comments?.length ?? 0;
@@ -606,7 +614,13 @@ export function TodoTaskRow({
             <ul className="mt-2 space-y-1 border-s-2 border-border ps-3">
               {subtasks.map((sub) => {
                 const subDue = sub.dueDate
-                  ? formatTodoDueLabel(sub.dueDate, sub.dueTime, todayIso, sub.dueEndTime)
+                  ? formatTodoDueLabel(
+                      sub.dueDate,
+                      sub.dueTime,
+                      todayIso,
+                      sub.dueEndTime,
+                      sub.completed ? null : nowTimeHm
+                    )
                   : null;
                 return (
                   <li key={sub.id} className="flex items-center gap-2 py-0.5">
@@ -636,7 +650,15 @@ export function TodoTaskRow({
                       {sub.title}
                     </button>
                     {subDue && (
-                      <span className="shrink-0 text-[10px] text-muted">
+                      <span
+                        className={`shrink-0 text-[10px] ${
+                          subDue.tone === "overdue"
+                            ? "text-danger"
+                            : subDue.tone === "today"
+                              ? "text-success"
+                              : "text-muted"
+                        }`}
+                      >
                         {subDue.label}
                       </span>
                     )}

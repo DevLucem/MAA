@@ -32,7 +32,7 @@ import {
   type TodoRecurrence,
   type TodoTask,
 } from "../../lib/todos-utils";
-import { useTodayIsoDate } from "../../lib/use-client-date";
+import { useNowTimeHm, useTodayIsoDate } from "../../lib/use-client-date";
 import { useDismissible } from "../../lib/use-dismissible";
 import { RichDescriptionEditor } from "../RichDescriptionEditor";
 import { InlineLinkChips } from "../RichLinkText";
@@ -72,6 +72,7 @@ export function TodoTaskComposer({
   onSaved,
 }: TodoTaskComposerProps) {
   const todayIso = useTodayIsoDate() ?? "";
+  const nowTimeHm = useNowTimeHm();
   const { projects, sections, labels: allLabels, upsertLabel, createTask, updateTask } =
     useTodos();
 
@@ -205,9 +206,10 @@ export function TodoTaskComposer({
       effectiveDueDate,
       effectiveDueTime || undefined,
       todayIso,
-      effectiveDueEndTime || undefined
+      effectiveDueEndTime || undefined,
+      nowTimeHm
     );
-  }, [effectiveDueDate, effectiveDueEndTime, effectiveDueTime, todayIso]);
+  }, [effectiveDueDate, effectiveDueEndTime, effectiveDueTime, nowTimeHm, todayIso]);
 
   const handleToggleLabel = (rawName: string) => {
     const norm = normalizeLabelName(rawName);

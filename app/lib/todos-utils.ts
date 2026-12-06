@@ -451,6 +451,30 @@ export function isOverdue(
   return Boolean(dueDate && todayIso && dueDate < todayIso);
 }
 
+/**
+ * Returns true when a task's due date/time is late relative to `todayIso` and `nowTimeHm` (HH:MM).
+ * - Any date before `todayIso` is late.
+ * - On `todayIso`, if a due time (or time range) is set and `nowTimeHm` has passed it
+ *   (excluding overnight ranges where `dueEndTime < dueTime`), the task is late.
+ */
+export function isDueDateTimeLate(
+  dueDate: string | undefined,
+  dueTime: string | undefined,
+  todayIso: string,
+  nowTimeHm?: string | null,
+  dueEndTime?: string
+): boolean {
+  if (!dueDate || !todayIso) return false;
+  if (dueDate < todayIso) return true;
+  if (dueDate !== todayIso || !nowTimeHm) return false;
+  const startHm = dueTime ? normalizeDueTime(dueTime) : undefined;
+  const endHm = dueEndTime ? normalizeDueTime(dueEndTime) : undefined;
+  if (!startHm) return false;
+  if (endHm && endHm < startHm) return false;
+  if (endHm) return nowTimeHm >= endHm;
+  return nowTimeHm > startHm;
+}
+
 /** Formats HH:mm wall-clock time as 12-hour display (e.g. "3:00 PM"). */
 export function formatDueTime(dueTime: string): string {
   const norm = normalizeDueTime(dueTime);
@@ -469,7 +493,8 @@ export function formatTodoDueLabel(
   dueDate: string,
   dueTime: string | undefined,
   todayIso: string,
-  dueEndTime?: string
+  dueEndTime?: string,
+  nowTimeHm?: string | null
 ): { label: string; tone: DueTone } {
   const dParts = parsePlainDate(dueDate);
   const tParts = parsePlainDate(todayIso);
@@ -493,7 +518,9 @@ export function formatTodoDueLabel(
             : `${SHORT_MONTHS[dParts.month - 1]} ${dParts.day}, ${dParts.year}`;
       }
     } else if (diff === 0) {
-      tone = "today";
+      tone = isDueDateTimeLate(dueDate, dueTime, todayIso, nowTimeHm, dueEndTime)
+        ? "overdue"
+        : "today";
       label = "Today";
     } else if (diff === 1) {
       tone = "tomorrow";

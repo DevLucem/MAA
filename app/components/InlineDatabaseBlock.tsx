@@ -24,6 +24,7 @@ import {
 import { useDocs } from "../lib/docs-store";
 import { createId } from "../lib/docs-utils";
 import { buildDatabaseHref, buildDocHref } from "../lib/entity-urls";
+import { useSidePeek } from "../lib/side-peek-store";
 import { useDismissible } from "../lib/use-dismissible";
 import { DatabaseBoardView } from "./database/DatabaseBoardView";
 import { DatabaseCalendarView } from "./database/DatabaseCalendarView";
@@ -68,7 +69,9 @@ export function InlineDatabaseBlock({
 }: InlineDatabaseBlockProps) {
   const router = useRouter();
   const baseId = useId();
+  const { openPeek } = useSidePeek();
   const {
+    getDoc,
     getDatabase,
     getDatabaseRows,
     updateDatabase,
@@ -291,7 +294,11 @@ export function InlineDatabaseBlock({
   ) => {
     const created = createDatabaseRow(db.id, initialProps);
     if (created && navigateOnCreate) {
-      router.push(buildDocHref(created));
+      if (!fullPage && getDoc(db.parentDocId)?.peekSubPages) {
+        openPeek(created.id);
+      } else {
+        router.push(buildDocHref(created));
+      }
     }
   };
 

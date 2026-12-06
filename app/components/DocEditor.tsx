@@ -26,11 +26,13 @@ import {
   createId,
   type DocBlock,
   htmlToPlainText,
+  isDocDescendant,
   resolveCoverBackground,
   sanitizeInlineHtml,
   type TodoEmbedConfig,
   type WhiteboardData,
 } from "../lib/docs-utils";
+import { useSidePeek } from "../lib/side-peek-store";
 import { createDefaultWhiteboardData } from "../lib/whiteboard-types";
 import {
   findBlockInTree,
@@ -113,6 +115,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
     unsyncBlock,
   } = useDocs();
   const { getAnyProject, sections: todoSections } = useTodos();
+  const { openPeek } = useSidePeek();
 
   const doc = getDoc(id);
   const canonicalDocHref = doc ? buildDocHref(doc) : null;
@@ -979,7 +982,11 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
         const child = createDoc(doc.id, { replaceBlockId: blockId });
         setSlashState(null);
         setBlockMenu(null);
-        router.push(buildDocHref(child));
+        if (doc.peekSubPages) {
+          openPeek(child.id);
+        } else {
+          router.push(buildDocHref(child));
+        }
         return;
       }
 
@@ -1130,6 +1137,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
       doc,
       focusBlock,
       insertSyncedBlock,
+      openPeek,
       router,
       syncedClipboardId,
       updateDoc,
@@ -1858,8 +1866,9 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
         onSlashKeyDown={handleSlashKeyDown}
         onNavigateInternal={(href) => {
           const parsed = new URL(href, window.location.origin);
+          const targetDocId = extractDocIdFromPathname(parsed.pathname);
           if (
-            extractDocIdFromPathname(parsed.pathname) === doc.id &&
+            targetDocId === doc.id &&
             parsed.hash.startsWith("#block-")
           ) {
             window.history.replaceState(
@@ -1868,6 +1877,10 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
               `${window.location.pathname}${parsed.search}${parsed.hash}`
             );
             window.dispatchEvent(new HashChangeEvent("hashchange"));
+            return;
+          }
+          if (doc.peekSubPages && targetDocId && isSubPageOfCurrent(targetDocId)) {
+            openPeek(targetDocId);
             return;
           }
           router.push(href);
@@ -1960,8 +1973,56 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
     );
   };
 
+  const isSubPageOfCurrent = (targetDocId: string): boolean => {
+    if (!targetDocId || targetDocId === doc.id) return false;
+    if (isDocDescendant(docs, targetDocId, doc.id)) return true;
+    const targetDoc = getDoc(targetDocId);
+    if (targetDoc?.databaseId) {
+      const targetDb = getDatabase(targetDoc.databaseId);
+      if (targetDb?.parentDocId && isDocDescendant(docs, targetDb.parentDocId, doc.id)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const handleSubPageLinkClickCapture = (
+    event: React.MouseEvent<HTMLDivElement>
+  ) => {
+    if (!doc.peekSubPages) return;
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    const target = event.target as HTMLElement | null;
+    const anchor = target?.closest?.("a[href]") as HTMLAnchorElement | null;
+    if (!anchor) return;
+    if (anchor.target && anchor.target !== "_self") return;
+    let parsed: URL;
+    try {
+      parsed = new URL(anchor.href, window.location.origin);
+    } catch {
+      return;
+    }
+    if (parsed.origin !== window.location.origin) return;
+    const targetDocId = extractDocIdFromPathname(parsed.pathname);
+    if (!targetDocId || !isSubPageOfCurrent(targetDocId)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openPeek(targetDocId);
+  };
+
   return (
-    <div className="min-h-full">
+    <div
+      className="min-h-full"
+      onClickCapture={handleSubPageLinkClickCapture}
+    >
       {coverBg && (
         <PageCoverBanner
           coverBg={coverBg}

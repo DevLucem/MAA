@@ -46,7 +46,7 @@ import {
   type TodoTask,
   type TodoViewLayout,
 } from "../../lib/todos-utils";
-import { useTodayIsoDate } from "../../lib/use-client-date";
+import { useNowTimeHm, useTodayIsoDate } from "../../lib/use-client-date";
 import { useDismissible } from "../../lib/use-dismissible";
 import { stripMarkdownLinks } from "../../lib/inline-links";
 import { IconPickerPopover } from "../IconPickerPopover";
@@ -802,8 +802,15 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
     });
   };
 
+  const nowTimeHm = useNowTimeHm();
   const dueInfo = task.dueDate
-    ? formatTodoDueLabel(task.dueDate, task.dueTime, todayIso, task.dueEndTime)
+    ? formatTodoDueLabel(
+        task.dueDate,
+        task.dueTime,
+        todayIso,
+        task.dueEndTime,
+        task.completed ? null : nowTimeHm
+      )
     : null;
 
   return (
@@ -1014,7 +1021,13 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
                 <ul className="divide-y divide-border/70 rounded-lg border border-border bg-canvas/60">
                   {subtasks.map((sub) => {
                     const subDue = sub.dueDate
-                      ? formatTodoDueLabel(sub.dueDate, sub.dueTime, todayIso, sub.dueEndTime)
+                      ? formatTodoDueLabel(
+                          sub.dueDate,
+                          sub.dueTime,
+                          todayIso,
+                          sub.dueEndTime,
+                          sub.completed ? null : nowTimeHm
+                        )
                       : null;
                     return (
                       <li
@@ -1055,7 +1068,15 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
                           {subDue && (
-                            <span className="text-[11px] text-muted">
+                            <span
+                              className={`text-[11px] ${
+                                subDue.tone === "overdue"
+                                  ? "text-danger"
+                                  : subDue.tone === "today"
+                                    ? "text-success"
+                                    : "text-muted"
+                              }`}
+                            >
                               {subDue.label}
                             </span>
                           )}
@@ -1216,7 +1237,15 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
                 </span>
                 <div className="flex items-center gap-1.5 text-[11px]">
                   {dueInfo && (
-                    <span className="font-medium text-foreground">
+                    <span
+                      className={`font-medium ${
+                        dueInfo.tone === "overdue"
+                          ? "text-danger"
+                          : dueInfo.tone === "today"
+                            ? "text-success"
+                            : "text-foreground"
+                      }`}
+                    >
                       {dueInfo.label}
                     </span>
                   )}

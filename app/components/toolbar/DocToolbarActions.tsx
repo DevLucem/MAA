@@ -11,6 +11,7 @@ import {
 } from "react";
 import { Icon } from "../../assets/icons";
 import { useDocs } from "../../lib/docs-store";
+import { useSidePeek } from "../../lib/side-peek-store";
 import { useMoveToTrash } from "../../lib/use-move-to-trash";
 import {
   type Doc,
@@ -51,6 +52,7 @@ export function DocToolbarActions({
   const router = useRouter();
   const { docs, databases, createDoc, updateDoc, duplicateDoc, toggleFavorite } =
     useDocs();
+  const { openPeek } = useSidePeek();
   const moveToTrash = useMoveToTrash();
 
   const shareTriggerId = useId();
@@ -293,9 +295,30 @@ export function DocToolbarActions({
           <button
             type="button"
             onClick={() => {
+              updateDoc(activeDoc.id, {
+                peekSubPages: !activeDoc.peekSubPages,
+              });
+              closeMenu();
+            }}
+            className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-start text-sm text-foreground transition-colors hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-none"
+          >
+            <span>Peek sub-pages</span>
+            {activeDoc.peekSubPages && (
+              <span aria-hidden="true" className="text-xs text-primary">
+                ✓
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               const child = createDoc(activeDoc.id);
               closeMenu();
-              router.push(buildDocHref(child));
+              if (activeDoc.peekSubPages) {
+                openPeek(child.id);
+              } else {
+                router.push(buildDocHref(child));
+              }
             }}
             className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-start text-sm text-foreground transition-colors hover:bg-secondary focus-visible:bg-secondary focus-visible:outline-none"
           >

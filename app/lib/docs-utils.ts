@@ -66,6 +66,7 @@ export interface Doc {
   icon?: string;
   cover?: string;
   fullWidth?: boolean;
+  peekSubPages?: boolean;
   trashedAt?: string;
 }
 

@@ -58,7 +58,16 @@ import { playSound } from "./sound-effects";
 import { useWorkspaceServer } from "./workspace-server-store";
 
 type DocPatch = Partial<
-  Pick<Doc, "title" | "blocks" | "icon" | "cover" | "fullWidth" | "properties">
+  Pick<
+    Doc,
+    | "title"
+    | "blocks"
+    | "icon"
+    | "cover"
+    | "fullWidth"
+    | "peekSubPages"
+    | "properties"
+  >
 >;
 
 type DatabasePatch = Partial<
@@ -567,6 +576,7 @@ export function DocsProvider({ children }: { children: React.ReactNode }) {
         ...(source.icon ? { icon: source.icon } : {}),
         ...(source.cover ? { cover: source.cover } : {}),
         ...(source.fullWidth ? { fullWidth: true } : {}),
+        ...(source.peekSubPages ? { peekSubPages: true } : {}),
       };
 
       setAllDocs((prev) => {

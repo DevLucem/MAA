@@ -17,6 +17,7 @@ import {
   formatTodoDueLabel,
   getNextWeekMondayIso,
   getVisibleSlotTasksForDate,
+  isDueDateTimeLate,
   isSlotOverdue,
   mergeScheduleEntries,
   projectDisplayName,
@@ -114,6 +115,7 @@ function TodoWeekCard({
   onDragEnd,
 }: TodoWeekCardProps) {
   const { getProject, toggleTaskComplete, openTaskModal } = useTodos();
+  const nowTimeHm = useNowTimeHm();
   const [subtasksExpanded, setSubtasksExpanded] = useState(false);
 
   const project = task.projectId ? getProject(task.projectId) : undefined;
@@ -129,9 +131,21 @@ function TodoWeekCard({
     return task.dueTime ? `${base} ${task.dueTime}` : base;
   }, [isOverdueColumn, task.dueDate, task.dueTime, todayIso]);
 
-  const timeToneClass = task.dueDate
-    ? getColumnTimeToneClass(task.dueDate, todayIso)
-    : "text-muted";
+  const isLateTime =
+    !task.completed &&
+    isDueDateTimeLate(
+      task.dueDate,
+      task.dueTime,
+      todayIso,
+      nowTimeHm,
+      task.dueEndTime
+    );
+
+  const timeToneClass = isLateTime
+    ? "text-danger"
+    : task.dueDate
+      ? getColumnTimeToneClass(task.dueDate, todayIso)
+      : "text-muted";
 
   const showTimeOrRecurrence = Boolean(
     isOverdueColumn ? overdueLabel : task.dueTime || task.recurrence

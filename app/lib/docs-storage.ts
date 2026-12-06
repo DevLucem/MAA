@@ -435,6 +435,7 @@ export function normalizeDoc(
     ...(docIcon ? { icon: docIcon } : {}),
     ...(coverStr ? { cover: coverStr } : {}),
     ...(item.fullWidth ? { fullWidth: true } : {}),
+    ...(item.peekSubPages ? { peekSubPages: true } : {}),
     ...(typeof item.trashedAt === "string" && item.trashedAt
       ? { trashedAt: item.trashedAt }
       : {}),
