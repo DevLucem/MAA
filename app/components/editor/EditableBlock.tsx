@@ -18,6 +18,13 @@ import {
   type WhiteboardData,
 } from "../../lib/docs-utils";
 import { isInternalAppHref } from "../../lib/inline-links";
+import {
+  insertSmartLinkInRichEditor,
+  parsePastedStandaloneUrl,
+  resolveInternalLinkTitle,
+} from "../../lib/link-title";
+import { useFinance } from "../../lib/finance-store";
+import { useTodos } from "../../lib/todos-store";
 import { parseSyncClipboardToken } from "../../lib/synced-blocks";
 import {
   type ParsedTodoEmbedLink,
@@ -197,7 +204,9 @@ export function EditableBlock({
   canDelete,
   nestedInColumn = false,
 }: EditableBlockProps) {
-  const { getDoc, trashedDocs } = useDocs();
+  const { docs, databases, getDoc, trashedDocs } = useDocs();
+  const { accounts, transactions } = useFinance();
+  const { projects, sections, tasks } = useTodos();
   const { peek } = useSidePeek();
   const editableRef = useRef<HTMLDivElement>(null);
   const handleRef = useRef<HTMLButtonElement>(null);
@@ -482,8 +491,39 @@ export function EditableBlock({
         return;
       }
     }
+    const pastedUrl = parsePastedStandaloneUrl(
+      plain,
+      typeof window !== "undefined" ? window.location.origin : undefined
+    );
     const html = event.clipboardData.getData("text/html");
     const safeHtml = html ? sanitizeInlineHtml(html) : "";
+    const el = editableRef.current;
+    if (pastedUrl && el) {
+      const htmlPlain = safeHtml
+        ? safeHtml.replace(/<[^>]+>/g, "").trim()
+        : "";
+      const hasCustomHtmlLabel =
+        Boolean(safeHtml) &&
+        /<a\b/i.test(safeHtml) &&
+        htmlPlain.length > 0 &&
+        htmlPlain !== plain.trim() &&
+        htmlPlain !== pastedUrl.href;
+      if (!hasCustomHtmlLabel) {
+        const internalTitle = pastedUrl.isInternal
+          ? resolveInternalLinkTitle(pastedUrl.href, {
+              docs,
+              databases,
+              accounts,
+              transactions,
+              projects,
+              sections,
+              tasks,
+            })
+          : null;
+        insertSmartLinkInRichEditor(el, pastedUrl, handleInput, internalTitle);
+        return;
+      }
+    }
     if (safeHtml) {
       document.execCommand("insertHTML", false, safeHtml);
     } else {

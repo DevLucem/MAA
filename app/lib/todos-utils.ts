@@ -39,6 +39,7 @@ export interface TodoProject {
   parentId?: string;
   favorite?: boolean;
   viewLayout?: TodoViewLayout;
+  tags?: string[];
   order: number;
   createdAt: string;
   trashedAt?: string;
@@ -51,6 +52,7 @@ export interface TodoSection {
   /** Optional parent section ID within the same project (or Inbox). */
   parentId?: string;
   name: string;
+  tags?: string[];
   order: number;
   collapsed?: boolean;
   createdAt: string;
@@ -1029,6 +1031,13 @@ export function parseTodoQuickInput(
     }
   );
 
+  // 3a. #tag (any #token that didn't match a project becomes a global tag/label)
+  consume("label", /(?:^|\s)#([a-zA-Z0-9][a-zA-Z0-9_-]{0,48})(?=$|[\s,.;!?])/g, (m) => {
+    const norm = normalizeLabelName(m[1]);
+    if (norm && !labels.includes(norm)) labels.push(norm);
+    return true;
+  });
+
   // 3b. /section (matches sections belonging to target project or Inbox when null, never at start of sentence)
   const targetSectionProjectId =
     projectId !== undefined ? projectId : (options?.currentProjectId ?? null);
@@ -1929,6 +1938,17 @@ export function normalizeProject(raw: unknown): TodoProject | null {
   if (typeof obj.trashedAt === "string" && obj.trashedAt) {
     project.trashedAt = obj.trashedAt;
   }
+  if (Array.isArray(obj.tags)) {
+    const normalizedTags = Array.from(
+      new Set(
+        obj.tags
+          .filter((t): t is string => typeof t === "string")
+          .map((t) => normalizeLabelName(t))
+          .filter(Boolean)
+      )
+    );
+    if (normalizedTags.length > 0) project.tags = normalizedTags;
+  }
 
   return project;
 }
@@ -1970,6 +1990,17 @@ export function normalizeSection(raw: unknown): TodoSection | null {
     section.parentId = obj.parentId.trim();
   }
   if (obj.collapsed === true) section.collapsed = true;
+  if (Array.isArray(obj.tags)) {
+    const normalizedTags = Array.from(
+      new Set(
+        obj.tags
+          .filter((t): t is string => typeof t === "string")
+          .map((t) => normalizeLabelName(t))
+          .filter(Boolean)
+      )
+    );
+    if (normalizedTags.length > 0) section.tags = normalizedTags;
+  }
   return section;
 }
 

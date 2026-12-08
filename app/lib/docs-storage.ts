@@ -409,6 +409,17 @@ export function normalizeDoc(
       ? item.cover
       : undefined;
 
+  const normalizedTags = Array.isArray(item.tags)
+    ? Array.from(
+        new Set(
+          item.tags
+            .filter((t): t is string => typeof t === "string")
+            .map((t) => t.trim().replace(/^#+/, "").toLowerCase())
+            .filter(Boolean)
+        )
+      )
+    : [];
+
   return {
     id: item.id,
     title: typeof item.title === "string" ? item.title : "",
@@ -436,6 +447,7 @@ export function normalizeDoc(
     ...(coverStr ? { cover: coverStr } : {}),
     ...(item.fullWidth ? { fullWidth: true } : {}),
     ...(item.peekSubPages ? { peekSubPages: true } : {}),
+    ...(normalizedTags.length > 0 ? { tags: normalizedTags } : {}),
     ...(typeof item.trashedAt === "string" && item.trashedAt
       ? { trashedAt: item.trashedAt }
       : {}),

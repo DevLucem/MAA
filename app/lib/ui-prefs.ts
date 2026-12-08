@@ -19,6 +19,7 @@ export interface UiPrefs {
   docsExpandedDbIds?: string[];
   financeSectionExpanded?: boolean;
   financeCollapsedIds?: string[];
+  financeExcludeSubAccountIds?: string[];
   todosSectionExpanded?: boolean;
   todosCollapsedIds?: string[];
   todosActiveTab?: UiTodoRange;
@@ -82,6 +83,11 @@ function normalizeUiPrefs(raw: unknown): UiPrefs {
   }
   const finCollapsed = sanitizeStringArray(obj.financeCollapsedIds);
   if (finCollapsed) prefs.financeCollapsedIds = finCollapsed;
+
+  const finExcludeSub = sanitizeStringArray(obj.financeExcludeSubAccountIds);
+  if (finExcludeSub && finExcludeSub.length > 0) {
+    prefs.financeExcludeSubAccountIds = finExcludeSub;
+  }
 
   if (typeof obj.todosSectionExpanded === "boolean") {
     prefs.todosSectionExpanded = obj.todosSectionExpanded;

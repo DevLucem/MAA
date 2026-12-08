@@ -7,11 +7,9 @@ import {
   isDocDescendant,
 } from "./docs-utils";
 import {
-  DEFAULT_CURRENCY,
   type FinanceAccount,
   type FinanceTransaction,
   normalizeAccount,
-  normalizeCurrency,
   normalizeRecurringRule,
   normalizeTransaction,
   type RecurringRule,
@@ -53,8 +51,6 @@ export interface WorkspaceFinanceExport {
   accounts: FinanceAccount[];
   transactions: FinanceTransaction[];
   recurring: RecurringRule[];
-  lastCurrency: string;
-  includeSubAccounts: boolean;
 }
 
 export interface WorkspaceTodosExport {
@@ -220,9 +216,6 @@ export function prepareFinanceImport(
       recurring: incoming.recurring.filter((r) =>
         validAccountIds.has(r.accountId)
       ),
-      lastCurrency:
-        normalizeCurrency(incoming.lastCurrency) ?? DEFAULT_CURRENCY,
-      includeSubAccounts: incoming.includeSubAccounts !== false,
     };
   }
 
@@ -295,11 +288,6 @@ export function prepareFinanceImport(
     accounts: repairAccountHierarchy([...current.accounts, ...remappedAccounts]),
     transactions: [...current.transactions, ...remappedTransactions],
     recurring: [...current.recurring, ...remappedRecurring],
-    lastCurrency:
-      current.accounts.length === 0
-        ? (normalizeCurrency(incoming.lastCurrency) ?? current.lastCurrency)
-        : current.lastCurrency,
-    includeSubAccounts: current.includeSubAccounts,
   };
 }
 
@@ -778,9 +766,6 @@ export function parseWorkspaceImport(
       accounts: repairedAccounts,
       transactions: transactionsList,
       recurring: recurringList,
-      lastCurrency:
-        normalizeCurrency(finObj.lastCurrency) ?? DEFAULT_CURRENCY,
-      includeSubAccounts: finObj.includeSubAccounts !== false,
     };
   }
 

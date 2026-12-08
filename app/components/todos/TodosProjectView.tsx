@@ -35,6 +35,9 @@ import {
 import { useTodayIsoDate } from "../../lib/use-client-date";
 import { useCanonicalUrl } from "../../lib/use-canonical-url";
 import { useDismissible } from "../../lib/use-dismissible";
+import { extractTags, trailingTagFragment } from "../../lib/finance-utils";
+import { EntityTagsBar } from "../EntityTagsBar";
+import { InlineLinkChips } from "../RichLinkText";
 import { IconPickerPopover } from "../IconPickerPopover";
 import { ItemIcon } from "../ItemIcon";
 import { TodoSectionsPanel, useCopyLinkFeedback } from "./TodoSectionsPanel";
@@ -88,8 +91,10 @@ export function TodosProjectView() {
 
   const [showCompleted, setShowCompleted] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [nameFocused, setNameFocused] = useState(false);
 
   const appearanceRef = useRef<HTMLDivElement>(null);
+  const titleInputRef = useRef<HTMLInputElement>(null);
   const sectionRefs = useRef<Map<string, HTMLElement>>(new Map());
   const lastScrolledFocusRef = useRef<string | null>(null);
   const { copiedFeedback, copyStatusMessage, copyLink } =
@@ -297,15 +302,40 @@ export function TodosProjectView() {
               Project name
             </label>
             <input
+              ref={titleInputRef}
               id={titleInputId}
               key={project.id}
               type="text"
+              data-linkable="markdown"
               autoFocus={!project.name}
               autoComplete="off"
               value={project.name}
-              onChange={(e) =>
-                updateProject(project.id, { name: e.target.value })
-              }
+              onFocus={() => setNameFocused(true)}
+              onBlur={() => {
+                setNameFocused(false);
+                const { text, tags: found } = extractTags(project.name, false);
+                if (found.length > 0) {
+                  const existing = project.tags ?? [];
+                  const merged = [
+                    ...existing,
+                    ...found.filter((t) => !existing.includes(t)),
+                  ];
+                  updateProject(project.id, { name: text, tags: merged });
+                }
+              }}
+              onChange={(e) => {
+                const { text, tags: found } = extractTags(e.target.value, true);
+                if (found.length > 0) {
+                  const existing = project.tags ?? [];
+                  const merged = [
+                    ...existing,
+                    ...found.filter((t) => !existing.includes(t)),
+                  ];
+                  updateProject(project.id, { name: text, tags: merged });
+                } else {
+                  updateProject(project.id, { name: e.target.value });
+                }
+              }}
               placeholder="Untitled project"
               className="min-w-0 flex-1 rounded-md bg-transparent px-1 py-1 text-2xl font-bold tracking-tight text-foreground placeholder:text-muted/60 focus-visible:outline-2 focus-visible:outline-primary"
             />
@@ -388,6 +418,23 @@ export function TodosProjectView() {
             />
           </div>
         </div>
+
+        <InlineLinkChips text={project.name} />
+        <EntityTagsBar
+          tags={project.tags ?? []}
+          onChange={(nextTags) => updateProject(project.id, { tags: nextTags })}
+          trailingFragment={
+            nameFocused ? trailingTagFragment(project.name) : null
+          }
+          onPickTrailingSuggestion={(tag) => {
+            const cleaned = project.name.replace(/(^|\s)#[^\s#]*$/u, "$1");
+            const existing = project.tags ?? [];
+            const merged = existing.includes(tag) ? existing : [...existing, tag];
+            updateProject(project.id, { name: cleaned, tags: merged });
+            titleInputRef.current?.focus();
+          }}
+          className="ps-1"
+        />
 
         {/* Sub-projects navigation pills */}
         {childProjects.length > 0 && (

@@ -17,6 +17,14 @@ import { Icon } from "../assets/icons";
 import { createId, isSafeHref, sanitizeInlineHtml } from "../lib/docs-utils";
 import { isInternalAppHref } from "../lib/inline-links";
 import {
+  insertSmartLinkInRichEditor,
+  parsePastedStandaloneUrl,
+  resolveInternalLinkTitle,
+} from "../lib/link-title";
+import { useDocs } from "../lib/docs-store";
+import { useFinance } from "../lib/finance-store";
+import { useTodos } from "../lib/todos-store";
+import {
   computeRichBlockNumbers,
   matchRichBlockShortcut,
   parseMarkdownToRichBlocks,
@@ -274,6 +282,29 @@ export function RichDescriptionEditor({
   className = "",
 }: RichDescriptionEditorProps) {
   const router = useRouter();
+  const { docs, databases } = useDocs();
+  const { accounts, transactions } = useFinance();
+  const { projects, sections, tasks } = useTodos();
+  const internalStoresRef = useRef({
+    docs,
+    databases,
+    accounts,
+    transactions,
+    projects,
+    sections,
+    tasks,
+  });
+  useEffect(() => {
+    internalStoresRef.current = {
+      docs,
+      databases,
+      accounts,
+      transactions,
+      projects,
+      sections,
+      tasks,
+    };
+  }, [accounts, databases, docs, projects, sections, tasks, transactions]);
   const containerRef = useRef<HTMLDivElement>(null);
   const blockRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const shiftEnterBlockIdRef = useRef<string | null>(null);
@@ -637,14 +668,44 @@ export function RichDescriptionEditor({
         return;
       }
 
+      const pastedUrl = parsePastedStandaloneUrl(
+        plain,
+        typeof window !== "undefined" ? window.location.origin : undefined
+      );
       const html = event.clipboardData.getData("text/html");
       const safeHtml = html ? sanitizeInlineHtml(html) : "";
+      const el = blockRefs.current.get(blockId);
+      if (pastedUrl && el) {
+        const htmlPlain = safeHtml
+          ? safeHtml.replace(/<[^>]+>/g, "").trim()
+          : "";
+        const hasCustomHtmlLabel =
+          Boolean(safeHtml) &&
+          /<a\b/i.test(safeHtml) &&
+          htmlPlain.length > 0 &&
+          htmlPlain !== plain.trim() &&
+          htmlPlain !== pastedUrl.href;
+        if (!hasCustomHtmlLabel) {
+          const internalTitle = pastedUrl.isInternal
+            ? resolveInternalLinkTitle(
+                pastedUrl.href,
+                internalStoresRef.current
+              )
+            : null;
+          insertSmartLinkInRichEditor(
+            el,
+            pastedUrl,
+            () => handleInputBlock(blockId, el),
+            internalTitle
+          );
+          return;
+        }
+      }
       if (safeHtml) {
         document.execCommand("insertHTML", false, safeHtml);
       } else {
         document.execCommand("insertText", false, plain);
       }
-      const el = blockRefs.current.get(blockId);
       if (el) {
         handleInputBlock(blockId, el);
       }

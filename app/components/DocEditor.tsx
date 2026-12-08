@@ -54,7 +54,10 @@ import {
 } from "../lib/entity-urls";
 import { useCanonicalUrl } from "../lib/use-canonical-url";
 import { IconPickerPopover } from "./IconPickerPopover";
+import { EntityTagsBar } from "./EntityTagsBar";
+import { InlineLinkChips } from "./RichLinkText";
 import { ItemIcon } from "./ItemIcon";
+import { extractTags, trailingTagFragment } from "../lib/finance-utils";
 import { PagePropertiesPanel } from "./PagePropertiesPanel";
 import { BlockActionMenu, type BlockMenuView } from "./editor/BlockActionMenu";
 import { EditableBlock } from "./editor/EditableBlock";
@@ -144,6 +147,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
 
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const [coverPickerOpen, setCoverPickerOpen] = useState(false);
+  const [titleFocused, setTitleFocused] = useState(false);
   const [blockMenu, setBlockMenu] = useState<{
     blockId: string;
     view: BlockMenuView;
@@ -2122,10 +2126,36 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
           <textarea
             ref={titleRef}
             rows={1}
+            data-linkable="markdown"
             aria-label="Document title"
             placeholder="Untitled"
             value={doc.title}
-            onChange={(e) => updateDoc(doc.id, { title: e.target.value })}
+            onFocus={() => setTitleFocused(true)}
+            onBlur={() => {
+              setTitleFocused(false);
+              const { text, tags: found } = extractTags(doc.title, false);
+              if (found.length > 0) {
+                const existing = doc.tags ?? [];
+                const merged = [
+                  ...existing,
+                  ...found.filter((t) => !existing.includes(t)),
+                ];
+                updateDoc(doc.id, { title: text, tags: merged });
+              }
+            }}
+            onChange={(e) => {
+              const { text, tags: found } = extractTags(e.target.value, true);
+              if (found.length > 0) {
+                const existing = doc.tags ?? [];
+                const merged = [
+                  ...existing,
+                  ...found.filter((t) => !existing.includes(t)),
+                ];
+                updateDoc(doc.id, { title: text, tags: merged });
+              } else {
+                updateDoc(doc.id, { title: e.target.value });
+              }
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 if (isImeConfirming(e)) return;
@@ -2144,6 +2174,24 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
               }
             }}
             className="w-full resize-none overflow-hidden bg-transparent text-3xl leading-tight font-bold tracking-tight text-foreground placeholder:text-muted/50 focus:outline-none sm:text-4xl"
+          />
+          <InlineLinkChips text={doc.title} />
+          <EntityTagsBar
+            tags={doc.tags ?? []}
+            onChange={(nextTags) => updateDoc(doc.id, { tags: nextTags })}
+            trailingFragment={
+              titleFocused ? trailingTagFragment(doc.title) : null
+            }
+            onPickTrailingSuggestion={(tag) => {
+              const cleaned = doc.title.replace(/(^|\s)#[^\s#]*$/u, "$1");
+              const existing = doc.tags ?? [];
+              const merged = existing.includes(tag)
+                ? existing
+                : [...existing, tag];
+              updateDoc(doc.id, { title: cleaned, tags: merged });
+              titleRef.current?.focus();
+            }}
+            className="mt-2"
           />
         </div>
 

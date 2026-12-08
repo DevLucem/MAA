@@ -34,6 +34,7 @@ import {
 } from "../../lib/todos-utils";
 import { useNowTimeHm, useTodayIsoDate } from "../../lib/use-client-date";
 import { useDismissible } from "../../lib/use-dismissible";
+import { useWorkspaceTags } from "../../lib/use-workspace-tags";
 import { RichDescriptionEditor } from "../RichDescriptionEditor";
 import { InlineLinkChips } from "../RichLinkText";
 import { SmartTaskTitleInput } from "./SmartTaskTitleInput";
@@ -75,6 +76,14 @@ export function TodoTaskComposer({
   const nowTimeHm = useNowTimeHm();
   const { projects, sections, labels: allLabels, upsertLabel, createTask, updateTask } =
     useTodos();
+  const { tags: globalTags } = useWorkspaceTags();
+
+  const availableTagNames = useMemo(() => {
+    const merged = new Set<string>();
+    for (const lbl of allLabels) merged.add(lbl.name);
+    for (const tag of globalTags) merged.add(tag);
+    return Array.from(merged);
+  }, [allLabels, globalTags]);
 
   const titleInputId = useId();
   const descInputId = useId();
@@ -405,8 +414,8 @@ export function TodoTaskComposer({
               onEscape={handleTitleEscape}
               placeholder={
                 mode === "create"
-                  ? "Task name (try: Pay rent tomorrow 9am p1 @finance #Home)"
-                  : "Task name (supports tomorrow, p1, @label, #project, every 2 months)"
+                  ? "Task name (try: Pay rent tomorrow 9am p1 #finance #Home)"
+                  : "Task name (supports tomorrow, p1, #tag, #project, every 2 months)"
               }
               className="px-1 py-0.5 text-sm leading-7 font-medium"
               textareaClassName="text-foreground placeholder:text-muted/70"
@@ -762,20 +771,20 @@ export function TodoTaskComposer({
               <Icon name="tag" className="size-3.5" />
               <span>
                 {effectiveLabels.length > 0
-                  ? `${effectiveLabels.length} ${effectiveLabels.length === 1 ? "label" : "labels"}`
-                  : "Labels"}
+                  ? `${effectiveLabels.length} ${effectiveLabels.length === 1 ? "tag" : "tags"}`
+                  : "Tags"}
               </span>
             </button>
 
             {openPicker === "labels" && (
               <div
                 role="dialog"
-                aria-label="Manage task labels"
+                aria-label="Manage task tags"
                 className="absolute start-0 top-full z-40 mt-1 w-60 rounded-lg border border-border bg-canvas p-2.5 shadow-xl"
               >
                 <div className="flex items-center gap-1.5">
                   <label htmlFor={newLabelInputId} className="sr-only">
-                    New label
+                    New tag
                   </label>
                   <input
                     id={newLabelInputId}
@@ -788,7 +797,7 @@ export function TodoTaskComposer({
                         handleCreateInlineLabel();
                       }
                     }}
-                    placeholder="Add @label…"
+                    placeholder="Add #tag…"
                     className="h-7 min-w-0 flex-1 rounded-md border border-border bg-surface px-2 text-xs text-foreground placeholder:text-muted focus-visible:outline-2 focus-visible:outline-primary"
                   />
                   <button
@@ -802,27 +811,27 @@ export function TodoTaskComposer({
                 </div>
 
                 <div className="mt-2 max-h-40 space-y-0.5 overflow-y-auto">
-                  {allLabels.length === 0 ? (
+                  {availableTagNames.length === 0 ? (
                     <p className="px-1 py-2 text-center text-xs text-muted">
-                      No labels yet
+                      No tags yet
                     </p>
                   ) : (
-                    allLabels.map((lbl) => {
-                      const checked = effectiveLabels.includes(lbl.name);
+                    availableTagNames.map((tagName) => {
+                      const checked = effectiveLabels.includes(tagName);
                       return (
                         <label
-                          key={lbl.name}
+                          key={tagName}
                           className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-xs hover:bg-secondary"
                         >
                           <span className="flex min-w-0 items-center gap-2">
                             <input
                               type="checkbox"
                               checked={checked}
-                              onChange={() => handleToggleLabel(lbl.name)}
+                              onChange={() => handleToggleLabel(tagName)}
                               className="size-3.5 rounded border-border accent-primary"
                             />
                             <span className="truncate text-foreground">
-                              @{lbl.name}
+                              #{tagName}
                             </span>
                           </span>
                         </label>

@@ -82,12 +82,20 @@ export interface CreateProjectInput {
   parentId?: string;
   favorite?: boolean;
   viewLayout?: TodoViewLayout;
+  tags?: string[];
 }
 
 export type ProjectPatch = Partial<
   Pick<
     TodoProject,
-    "name" | "color" | "icon" | "parentId" | "favorite" | "viewLayout" | "order"
+    | "name"
+    | "color"
+    | "icon"
+    | "parentId"
+    | "favorite"
+    | "viewLayout"
+    | "order"
+    | "tags"
   >
 >;
 
@@ -156,11 +164,14 @@ interface TodosContextValue {
   createSection: (
     projectId: string | null,
     name: string,
-    parentId?: string | null
+    parentId?: string | null,
+    tags?: string[]
   ) => TodoSection;
   updateSection: (
     id: string,
-    patch: Partial<Pick<TodoSection, "name" | "collapsed" | "order" | "parentId">>
+    patch: Partial<
+      Pick<TodoSection, "name" | "collapsed" | "order" | "parentId" | "tags">
+    >
   ) => void;
   deleteSection: (id: string) => void;
   upsertLabel: (
@@ -417,6 +428,11 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
         (max, p) => Math.max(max, p.order),
         -1
       );
+      const cleanTags = Array.from(
+        new Set(
+          (input.tags ?? []).map((t) => normalizeLabelName(t)).filter(Boolean)
+        )
+      );
       const project: TodoProject = {
         id: createId(),
         name: input.name.trim(),
@@ -427,6 +443,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
         ...(parent ? { parentId: parent.id } : {}),
         ...(input.favorite ? { favorite: true } : {}),
         ...(input.viewLayout ? { viewLayout: input.viewLayout } : {}),
+        ...(cleanTags.length > 0 ? { tags: cleanTags } : {}),
       };
       setAllProjects((prev) => [...prev, project]);
       return project;
@@ -461,6 +478,17 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
         }
         if (patch.order !== undefined) {
           updated.order = patch.order;
+        }
+        if ("tags" in patch) {
+          const cleanTags = Array.from(
+            new Set(
+              (patch.tags ?? [])
+                .map((t) => normalizeLabelName(t))
+                .filter(Boolean)
+            )
+          );
+          if (cleanTags.length > 0) updated.tags = cleanTags;
+          else delete updated.tags;
         }
         return updated;
       });
@@ -639,7 +667,8 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
     (
       projectId: string | null,
       name: string,
-      parentId?: string | null
+      parentId?: string | null,
+      tags?: string[]
     ): TodoSection => {
       const requestedParentId = parentId?.trim() || undefined;
       const validParentId =
@@ -656,11 +685,15 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
             (s.parentId ?? undefined) === validParentId
         )
         .reduce((max, s) => Math.max(max, s.order), -1);
+      const cleanTags = Array.from(
+        new Set((tags ?? []).map((t) => normalizeLabelName(t)).filter(Boolean))
+      );
       const section: TodoSection = {
         id: createId(),
         projectId,
         ...(validParentId ? { parentId: validParentId } : {}),
         name: name.trim() || "Untitled section",
+        ...(cleanTags.length > 0 ? { tags: cleanTags } : {}),
         order: maxOrder + 1,
         createdAt: new Date().toISOString(),
       };
@@ -673,7 +706,9 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
   const updateSection = useCallback(
     (
       id: string,
-      patch: Partial<Pick<TodoSection, "name" | "collapsed" | "order" | "parentId">>
+      patch: Partial<
+        Pick<TodoSection, "name" | "collapsed" | "order" | "parentId" | "tags">
+      >
     ) => {
       setAllSections((prev) =>
         repairSectionHierarchy(
@@ -686,6 +721,17 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
               else delete next.collapsed;
             }
             if (patch.order !== undefined) next.order = patch.order;
+            if ("tags" in patch) {
+              const cleanTags = Array.from(
+                new Set(
+                  (patch.tags ?? [])
+                    .map((t) => normalizeLabelName(t))
+                    .filter(Boolean)
+                )
+              );
+              if (cleanTags.length > 0) next.tags = cleanTags;
+              else delete next.tags;
+            }
             if ("parentId" in patch) {
               const cleanParent = patch.parentId?.trim() || undefined;
               const validTarget =

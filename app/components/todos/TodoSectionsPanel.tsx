@@ -11,7 +11,9 @@ import {
   useState,
 } from "react";
 import { Icon } from "../../assets/icons";
+import { extractTags } from "../../lib/finance-utils";
 import { useTodos } from "../../lib/todos-store";
+import { EntityTagsBar } from "../EntityTagsBar";
 import {
   buildSectionTree,
   buildTodoInboxUrl,
@@ -179,11 +181,13 @@ export function TodoSectionsPanel({
 
   const handleAddTopLevelOrBoardSection = (event: FormEvent) => {
     event.preventDefault();
-    if (!newSectionName.trim()) return;
+    const { text, tags } = extractTags(newSectionName, false);
+    if (!text.trim()) return;
     createSection(
       projectId,
-      newSectionName.trim(),
-      layout === "board" && newSectionParentId ? newSectionParentId : null
+      text.trim(),
+      layout === "board" && newSectionParentId ? newSectionParentId : null,
+      tags
     );
     setNewSectionName("");
     setNewSectionParentId("");
@@ -192,8 +196,9 @@ export function TodoSectionsPanel({
 
   const handleAddSubSection = (event: FormEvent, parentSecId: string) => {
     event.preventDefault();
-    if (!newSubSectionName.trim()) return;
-    createSection(projectId, newSubSectionName.trim(), parentSecId);
+    const { text, tags } = extractTags(newSubSectionName, false);
+    if (!text.trim()) return;
+    createSection(projectId, text.trim(), parentSecId, tags);
     setNewSubSectionName("");
     setAddingSubSectionParentId(null);
   };
@@ -366,6 +371,16 @@ export function TodoSectionsPanel({
                   <h2 className="truncate text-xs font-semibold text-foreground">
                     {col.name}
                   </h2>
+                  {col.section && (
+                    <EntityTagsBar
+                      compact
+                      tags={col.section.tags ?? []}
+                      onChange={(nextTags) =>
+                        updateSection(col.section!.id, { tags: nextTags })
+                      }
+                      className="mt-1"
+                    />
+                  )}
                 </div>
                 <div className="flex shrink-0 items-center gap-0.5">
                   {col.section && (
@@ -630,12 +645,42 @@ export function TodoSectionsPanel({
 
             <input
               type="text"
+              data-linkable="markdown"
               aria-label="Section name"
               value={sec.name}
-              onChange={(e) => updateSection(sec.id, { name: e.target.value })}
+              onChange={(e) => {
+                const { text, tags: found } = extractTags(e.target.value, true);
+                if (found.length > 0) {
+                  const existing = sec.tags ?? [];
+                  const merged = [
+                    ...existing,
+                    ...found.filter((t) => !existing.includes(t)),
+                  ];
+                  updateSection(sec.id, { name: text, tags: merged });
+                } else {
+                  updateSection(sec.id, { name: e.target.value });
+                }
+              }}
+              onBlur={() => {
+                const { text, tags: found } = extractTags(sec.name, false);
+                if (found.length > 0) {
+                  const existing = sec.tags ?? [];
+                  const merged = [
+                    ...existing,
+                    ...found.filter((t) => !existing.includes(t)),
+                  ];
+                  updateSection(sec.id, { name: text, tags: merged });
+                }
+              }}
               className={`min-w-0 flex-1 rounded bg-transparent px-1 py-0.5 font-semibold text-foreground focus-visible:outline-2 focus-visible:outline-primary ${
                 depth > 0 ? "text-xs" : "text-sm"
               }`}
+            />
+            <EntityTagsBar
+              compact
+              tags={sec.tags ?? []}
+              onChange={(nextTags) => updateSection(sec.id, { tags: nextTags })}
+              className="shrink-0"
             />
             <span className="shrink-0 text-xs text-muted tabular-nums">
               {totalCount}
@@ -704,6 +749,7 @@ export function TodoSectionsPanel({
               >
                 <input
                   type="text"
+                  data-linkable="markdown"
                   autoFocus
                   value={newSubSectionName}
                   onChange={(e) => setNewSubSectionName(e.target.value)}

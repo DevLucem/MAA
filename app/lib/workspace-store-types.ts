@@ -15,11 +15,9 @@ import {
 } from "./docs-transfer";
 import type { Doc } from "./docs-utils";
 import {
-  DEFAULT_CURRENCY,
   type FinanceAccount,
   type FinanceTransaction,
   normalizeAccount,
-  normalizeCurrency,
   normalizeRecurringRule,
   normalizeTransaction,
   type RecurringRule,
@@ -103,8 +101,6 @@ export function createEmptyWorkspaceState(
       accounts: [],
       transactions: [],
       recurring: [],
-      lastCurrency: DEFAULT_CURRENCY,
-      includeSubAccounts: true,
     },
     todos: {
       projects: [],
@@ -250,8 +246,6 @@ export function normalizeServerWorkspaceState(
     accounts: repairedAccounts,
     transactions: txList,
     recurring: recurringList,
-    lastCurrency: normalizeCurrency(finObj.lastCurrency) ?? DEFAULT_CURRENCY,
-    includeSubAccounts: finObj.includeSubAccounts !== false,
   };
 
   // Todos

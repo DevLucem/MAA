@@ -3,6 +3,7 @@
 import { Icon } from "../../assets/icons";
 import { useFinance } from "../../lib/finance-store";
 import { stripMarkdownLinks } from "../../lib/inline-links";
+import { markdownToPreviewText } from "../../lib/rich-markdown";
 import { RichLinkText } from "../RichLinkText";
 import {
   accountDisplayName,
@@ -84,6 +85,13 @@ export function DuePanel({
                     Due {formatDateTime(occurrence)}
                     {showAccount && ` · ${accountDisplayName(getAccount(rule.accountId))}`}
                   </span>
+                  {rule.description && (
+                    <span className="mt-0.5 block truncate text-[11px] text-muted/90">
+                      <RichLinkText
+                        text={markdownToPreviewText(rule.description)}
+                      />
+                    </span>
+                  )}
                 </span>
                 <span
                   className={`pointer-events-none relative shrink-0 text-sm font-semibold tabular-nums ${

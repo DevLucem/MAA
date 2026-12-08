@@ -216,6 +216,7 @@ export function FinanceLedger({
       const haystack = [
         rule.name,
         rule.note ?? "",
+        rule.description ?? "",
         rule.currency,
         rule.kind,
         describeSchedule(rule),

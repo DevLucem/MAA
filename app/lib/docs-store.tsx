@@ -67,6 +67,7 @@ type DocPatch = Partial<
     | "fullWidth"
     | "peekSubPages"
     | "properties"
+    | "tags"
   >
 >;
 

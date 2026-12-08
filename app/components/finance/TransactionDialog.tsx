@@ -12,14 +12,17 @@ import {
 import { Icon } from "../../assets/icons";
 import { isImageIconUrl } from "../../lib/icon-utils";
 import { RichDescriptionEditor } from "../RichDescriptionEditor";
-import { InlineLinkChips } from "../RichLinkText";
+import { InlineLinkChips, RichLinkText } from "../RichLinkText";
+import { markdownToPreviewText } from "../../lib/rich-markdown";
 import {
   type TransactionDialogRequest,
   useFinance,
 } from "../../lib/finance-store";
+import { useWorkspaceTags } from "../../lib/use-workspace-tags";
 import {
   accountDisplayName,
   COMMON_CURRENCIES,
+  DEFAULT_CURRENCY,
   describeSchedule,
   extractTags,
   type FinanceTransaction,
@@ -94,11 +97,10 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
   const baseId = useId();
   const tagHintId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const { tags: globalTags } = useWorkspaceTags();
   const {
     accounts,
-    lastCurrency,
-    usedCurrencies,
-    usedTags,
+    getAccountCurrencies,
     getAccount,
     getRecurringRule,
     addTransaction,
@@ -129,11 +131,14 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
   const [fee, setFee] = useState(
     source && source.fee > 0 ? toPlainNumberString(source.fee) : ""
   );
-  const initialCurrency = source?.currency ?? lastCurrency;
+  const initialAccountCurrencies = getAccountCurrencies(initialAccountId);
+  const initialCurrency =
+    source?.currency ?? initialAccountCurrencies[0] ?? DEFAULT_CURRENCY;
+  const currencyTouchedRef = useRef(Boolean(source));
   const [currency, setCurrency] = useState(initialCurrency);
-  // Pick from previously used currencies; switch to free entry for a new one.
+  // Pick from previously used currencies (ordered closest to the selected account); switch to free entry for a new one.
   const [customCurrency, setCustomCurrency] = useState(
-    !usedCurrencies.includes(initialCurrency)
+    !initialAccountCurrencies.includes(initialCurrency)
   );
   const [occurredAt, setOccurredAt] = useState(() => {
     if (transaction) return toLocalInputValue(transaction.occurredAt);
@@ -145,6 +150,7 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
     return toLocalInputValue(new Date().toISOString());
   });
   const [note, setNote] = useState(transaction?.note ?? "");
+  const [description, setDescription] = useState(rule?.description ?? "");
   const [repeat, setRepeat] = useState<RecurringFrequency | "none">(
     rule?.frequency ?? "none"
   );
@@ -154,9 +160,13 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const accountOptions = useMemo(() => flattenAccountTree(accounts), [accounts]);
+  const accountCurrencies = useMemo(
+    () => getAccountCurrencies(accountId),
+    [accountId, getAccountCurrencies]
+  );
   const currencySuggestions = useMemo(
-    () => COMMON_CURRENCIES.filter((code) => !usedCurrencies.includes(code)),
-    [usedCurrencies]
+    () => COMMON_CURRENCIES.filter((code) => !accountCurrencies.includes(code)),
+    [accountCurrencies]
   );
   const seriesRule = transaction?.recurringId
     ? getRecurringRule(transaction.recurringId)
@@ -219,7 +229,7 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
   const tagSuggestions =
     tagFragment === null
       ? []
-      : usedTags
+      : globalTags
           .filter((tag) => tag.startsWith(tagFragment) && !tags.includes(tag))
           .slice(0, 6);
 
@@ -313,6 +323,7 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
       updateRecurringRule(rule.id, {
         ...base,
         note: undefined,
+        description: description.trim() || undefined,
         frequency: repeat,
         interval: parsedInterval,
         startAt: occurredIso,
@@ -325,6 +336,7 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
       addRecurringRule({
         ...base,
         note: undefined,
+        description: description.trim() || undefined,
         frequency: repeat,
         interval: parsedInterval,
         startAt: occurredIso,
@@ -383,23 +395,33 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 py-4">
           {(transaction?.recurringId || due) && (
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-canvas px-3 py-2 text-xs">
-              <span className="flex items-center gap-1.5 text-muted">
-                <Icon name="sync" className="size-3.5" />
-                {due
-                  ? `Due ${formatDateTime(due.occurrence)} · ${describeSchedule(due.rule)}. Adjust anything before adding.`
-                  : seriesRule
-                    ? `Part of a recurring series · ${describeSchedule(seriesRule)}`
-                    : "From a recurring series that has been stopped"}
-              </span>
-              {seriesRule && (
-                <button
-                  type="button"
-                  onClick={() => openTransactionDialog({ mode: "edit-rule", rule: seriesRule })}
-                  className="shrink-0 rounded px-1.5 py-0.5 font-medium text-primary hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary"
-                >
-                  Edit series
-                </button>
+            <div className="space-y-1.5 rounded-lg border border-border bg-canvas px-3 py-2 text-xs">
+              <div className="flex items-center justify-between gap-3">
+                <span className="flex items-center gap-1.5 text-muted">
+                  <Icon name="sync" className="size-3.5" />
+                  {due
+                    ? `Due ${formatDateTime(due.occurrence)} · ${describeSchedule(due.rule)}. Adjust anything before adding.`
+                    : seriesRule
+                      ? `Part of a recurring series · ${describeSchedule(seriesRule)}`
+                      : "From a recurring series that has been stopped"}
+                </span>
+                {seriesRule && (
+                  <button
+                    type="button"
+                    onClick={() => openTransactionDialog({ mode: "edit-rule", rule: seriesRule })}
+                    className="shrink-0 rounded px-1.5 py-0.5 font-medium text-primary hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary"
+                  >
+                    Edit series
+                  </button>
+                )}
+              </div>
+              {seriesRule?.description && (
+                <p className="whitespace-pre-wrap border-t border-border/60 pt-1.5 text-xs text-foreground/90">
+                  <RichLinkText
+                    text={markdownToPreviewText(seriesRule.description)}
+                    onBeforeNavigate={close}
+                  />
+                </p>
               )}
             </div>
           )}
@@ -550,19 +572,20 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
                     autoComplete="off"
                     title="Currency code or ticker, e.g. USD, BTC, USDT"
                     value={currency}
-                    onChange={(e) => setCurrency(e.target.value.toUpperCase())}
+                    onChange={(e) => {
+                      currencyTouchedRef.current = true;
+                      setCurrency(e.target.value.toUpperCase());
+                    }}
                     className={`${inputClass} uppercase`}
                   />
-                  {usedCurrencies.length > 0 && (
+                  {accountCurrencies.length > 0 && (
                     <button
                       type="button"
                       aria-label="Choose a previously used currency"
                       title="Back to list"
                       onClick={() => {
                         setCustomCurrency(false);
-                        setCurrency(
-                          usedCurrencies.includes(lastCurrency) ? lastCurrency : usedCurrencies[0]
-                        );
+                        setCurrency(accountCurrencies[0]);
                       }}
                       className="inline-flex size-9 shrink-0 items-center justify-center rounded-md border border-border text-muted transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
                     >
@@ -580,6 +603,7 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
                   id={`${baseId}-currency`}
                   value={currency}
                   onChange={(e) => {
+                    currencyTouchedRef.current = true;
                     if (e.target.value === OTHER_CURRENCY) {
                       setCustomCurrency(true);
                       setCurrency("");
@@ -592,7 +616,7 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
                   }}
                   className={inputClass}
                 >
-                  {usedCurrencies.map((code) => (
+                  {accountCurrencies.map((code) => (
                     <option key={code} value={code}>
                       {code}
                     </option>
@@ -629,7 +653,16 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
                 id={`${baseId}-account`}
                 required
                 value={accountId}
-                onChange={(e) => setAccountId(e.target.value)}
+                onChange={(e) => {
+                  const nextAccountId = e.target.value;
+                  setAccountId(nextAccountId);
+                  if (!currencyTouchedRef.current) {
+                    const nextCurrencies = getAccountCurrencies(nextAccountId);
+                    const nextDefault = nextCurrencies[0] ?? DEFAULT_CURRENCY;
+                    setCurrency(nextDefault);
+                    setCustomCurrency(!nextCurrencies.includes(nextDefault));
+                  }
+                }}
                 className={inputClass}
               >
                 {accountOptions.map(({ account, depth }) => (
@@ -740,22 +773,20 @@ function TransactionDialog({ request, onClose }: TransactionDialogProps) {
             </fieldset>
           )}
 
-          {!isRecurring && (
-            <div>
-              <label htmlFor={`${baseId}-note`} className={labelClass}>
-                Note <span className="font-normal">(optional)</span>
-              </label>
-              <RichDescriptionEditor
-                id={`${baseId}-note`}
-                ariaLabel="Note"
-                value={note}
-                onChange={setNote}
-                onBeforeNavigate={close}
-                placeholder="Add notes… (supports ###, - list, 1. list, ---)"
-                className="min-h-16 w-full rounded-md border border-border bg-canvas px-3 py-2 text-sm text-foreground focus-within:outline-2 focus-within:outline-primary"
-              />
-            </div>
-          )}
+          <div>
+            <label htmlFor={`${baseId}-note`} className={labelClass}>
+              Note <span className="font-normal">(optional)</span>
+            </label>
+            <RichDescriptionEditor
+              id={`${baseId}-note`}
+              ariaLabel="Note"
+              value={isRecurring ? description : note}
+              onChange={isRecurring ? setDescription : setNote}
+              onBeforeNavigate={close}
+              placeholder="Add notes… (supports ###, - list, 1. list, ---)"
+              className="min-h-16 w-full rounded-md border border-border bg-canvas px-3 py-2 text-sm text-foreground focus-within:outline-2 focus-within:outline-primary"
+            />
+          </div>
 
           <div className="flex items-center justify-between rounded-lg border border-border bg-canvas px-3 py-2 text-sm">
             <span className="text-muted">

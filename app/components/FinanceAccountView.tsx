@@ -14,9 +14,16 @@ import {
   extractFinanceAccountIdFromPathname,
 } from "../lib/entity-urls";
 import { useFinance } from "../lib/finance-store";
-import { buildAccountTree, collectAccountSubtree } from "../lib/finance-utils";
+import {
+  buildAccountTree,
+  collectAccountSubtree,
+  extractTags,
+  trailingTagFragment,
+} from "../lib/finance-utils";
 import { useCanonicalUrl } from "../lib/use-canonical-url";
 import { useDismissible } from "../lib/use-dismissible";
+import { EntityTagsBar } from "./EntityTagsBar";
+import { InlineLinkChips } from "./RichLinkText";
 import { AccountBreakdown } from "./finance/AccountBreakdown";
 import { FinanceLedger } from "./finance/FinanceLedger";
 import { IconPickerPopover } from "./IconPickerPopover";
@@ -40,8 +47,10 @@ export function FinanceAccountView() {
     dueOccurrences,
     getAccount,
     updateAccount,
-    includeSubAccounts,
+    getIncludeSubAccounts,
   } = useFinance();
+
+  const includeSubAccounts = getIncludeSubAccounts(accountId);
 
   const account = getAccount(accountId);
   const rawTxParam = searchParams.get("tx");
@@ -58,7 +67,9 @@ export function FinanceAccountView() {
     : null;
   useCanonicalUrl(account?.id, canonicalAccountHref);
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
+  const [nameFocused, setNameFocused] = useState(false);
   const iconWrapRef = useRef<HTMLDivElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   useDismissible(iconPickerOpen, [iconWrapRef], () => setIconPickerOpen(false));
 
@@ -113,47 +124,91 @@ export function FinanceAccountView() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-8 lg:px-12">
-      <div className="flex min-w-0 items-center gap-2">
-        <div ref={iconWrapRef} className="relative">
-          <button
-            type="button"
-            aria-label="Change account icon"
-            aria-expanded={iconPickerOpen}
-            onClick={() => setIconPickerOpen((prev) => !prev)}
-            className="inline-flex size-11 items-center justify-center rounded-lg text-2xl transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary"
-          >
-            <ItemIcon
-              icon={account.icon}
-              imageClassName="size-7 rounded-md"
-              textClassName="leading-none"
-              compactTextClassName="text-sm font-bold leading-none"
-              fallback={<Icon name="wallet" className="size-6 text-muted" />}
-            />
-          </button>
-          {iconPickerOpen && (
-            <IconPickerPopover
-              selectedIcon={account.icon}
-              label="Choose account icon"
-              onSelect={(emoji) => {
-                updateAccount(account.id, { icon: emoji });
-                setIconPickerOpen(false);
-              }}
-            />
-          )}
+      <div className="space-y-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <div ref={iconWrapRef} className="relative">
+            <button
+              type="button"
+              aria-label="Change account icon"
+              aria-expanded={iconPickerOpen}
+              onClick={() => setIconPickerOpen((prev) => !prev)}
+              className="inline-flex size-11 items-center justify-center rounded-lg text-2xl transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              <ItemIcon
+                icon={account.icon}
+                imageClassName="size-7 rounded-md"
+                textClassName="leading-none"
+                compactTextClassName="text-sm font-bold leading-none"
+                fallback={<Icon name="wallet" className="size-6 text-muted" />}
+              />
+            </button>
+            {iconPickerOpen && (
+              <IconPickerPopover
+                selectedIcon={account.icon}
+                label="Choose account icon"
+                onSelect={(emoji) => {
+                  updateAccount(account.id, { icon: emoji });
+                  setIconPickerOpen(false);
+                }}
+              />
+            )}
+          </div>
+          <label htmlFor={nameId} className="sr-only">
+            Account name
+          </label>
+          <input
+            ref={nameInputRef}
+            id={nameId}
+            key={account.id}
+            type="text"
+            data-linkable="markdown"
+            autoFocus={!account.name}
+            autoComplete="off"
+            value={account.name}
+            onFocus={() => setNameFocused(true)}
+            onBlur={() => {
+              setNameFocused(false);
+              const { text, tags: found } = extractTags(account.name, false);
+              if (found.length > 0) {
+                const existing = account.tags ?? [];
+                const merged = [
+                  ...existing,
+                  ...found.filter((t) => !existing.includes(t)),
+                ];
+                updateAccount(account.id, { name: text, tags: merged });
+              }
+            }}
+            onChange={(e) => {
+              const { text, tags: found } = extractTags(e.target.value, true);
+              if (found.length > 0) {
+                const existing = account.tags ?? [];
+                const merged = [
+                  ...existing,
+                  ...found.filter((t) => !existing.includes(t)),
+                ];
+                updateAccount(account.id, { name: text, tags: merged });
+              } else {
+                updateAccount(account.id, { name: e.target.value });
+              }
+            }}
+            placeholder="Untitled account"
+            className="min-w-0 flex-1 rounded-md bg-transparent px-1 py-1 text-2xl font-bold tracking-tight text-foreground placeholder:text-muted/60 focus-visible:outline-2 focus-visible:outline-primary"
+          />
         </div>
-        <label htmlFor={nameId} className="sr-only">
-          Account name
-        </label>
-        <input
-          id={nameId}
-          key={account.id}
-          type="text"
-          autoFocus={!account.name}
-          autoComplete="off"
-          value={account.name}
-          onChange={(e) => updateAccount(account.id, { name: e.target.value })}
-          placeholder="Untitled account"
-          className="min-w-0 flex-1 rounded-md bg-transparent px-1 py-1 text-2xl font-bold tracking-tight text-foreground placeholder:text-muted/60 focus-visible:outline-2 focus-visible:outline-primary"
+        <InlineLinkChips text={account.name} />
+        <EntityTagsBar
+          tags={account.tags ?? []}
+          onChange={(nextTags) => updateAccount(account.id, { tags: nextTags })}
+          trailingFragment={
+            nameFocused ? trailingTagFragment(account.name) : null
+          }
+          onPickTrailingSuggestion={(tag) => {
+            const cleaned = account.name.replace(/(^|\s)#[^\s#]*$/u, "$1");
+            const existing = account.tags ?? [];
+            const merged = existing.includes(tag) ? existing : [...existing, tag];
+            updateAccount(account.id, { name: cleaned, tags: merged });
+            nameInputRef.current?.focus();
+          }}
         />
       </div>
 

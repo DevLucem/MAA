@@ -36,9 +36,11 @@ export function FinanceToolbarActions({
     recurringRules,
     createAccount,
     moveAccountToTrash,
-    includeSubAccounts,
+    getIncludeSubAccounts,
     setIncludeSubAccounts,
   } = useFinance();
+
+  const includeSubAccounts = getIncludeSubAccounts(account.id);
 
   const menuTriggerId = useId();
   const menuPopoverId = useId();
@@ -104,7 +106,7 @@ export function FinanceToolbarActions({
             type="button"
             aria-pressed={includeSubAccounts}
             onClick={() => {
-              setIncludeSubAccounts(!includeSubAccounts);
+              setIncludeSubAccounts(account.id, !includeSubAccounts);
               closeMenu();
             }}
             className={`${menuItemClass} justify-between`}

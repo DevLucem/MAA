@@ -30,6 +30,7 @@ import { PwaInstallButton, PwaRegistrar } from "./PwaManager";
 import { SettingsDialog } from "./SettingsDialog";
 import { SelectionLinkToolbar } from "./SelectionLinkToolbar";
 import { SidePeekPanel } from "./SidePeekPanel";
+import { SmartPasteLinkHandler } from "./SmartPasteLinkHandler";
 import { TodoDialogsHost } from "./todos/TodoDialogsHost";
 import { TodosSidebar } from "./TodosSidebar";
 import {
@@ -172,6 +173,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         <AgentFloatingWidget />
       </Suspense>
       <SelectionLinkToolbar />
+      <SmartPasteLinkHandler />
       <Suspense fallback={null}>
         <InlineMentionMenu />
         <WorkspaceSearchDialog />

@@ -36,6 +36,7 @@ export interface FinanceAccount {
   name: string;
   icon?: string;
   parentId?: string;
+  tags?: string[];
   createdAt: string;
   /** Set when the account was moved to trash (its sub-accounts are hidden with it). */
   trashedAt?: string;
@@ -87,6 +88,8 @@ export interface RecurringRule {
   fee: number;
   currency: string;
   note?: string;
+  /** Details about the recurring series itself (not copied to generated transactions). */
+  description?: string;
   tags: string[];
   frequency: RecurringFrequency;
   /** Repeat every N units (e.g. every 2 weeks). */
@@ -107,6 +110,7 @@ export interface RecurringRule {
 }
 
 export type RecurringInput = Omit<TransactionInput, "occurredAt"> & {
+  description?: string;
   frequency: RecurringFrequency;
   interval: number;
   startAt: string;
@@ -165,6 +169,7 @@ export function normalizeAccount(raw: unknown): FinanceAccount | null {
   if (typeof a.id !== "string" || !a.id) return null;
   const fallbackDate = "2026-11-21T09:00:00.000Z";
   const icon = sanitizeIconValue(a.icon);
+  const tags = normalizeTags(a.tags);
   return {
     id: a.id,
     name: typeof a.name === "string" ? a.name : "",
@@ -173,6 +178,7 @@ export function normalizeAccount(raw: unknown): FinanceAccount | null {
       ? { trashedAt: toIsoOr(a.trashedAt, fallbackDate) }
       : {}),
     ...(icon ? { icon } : {}),
+    ...(tags.length > 0 ? { tags } : {}),
     ...(typeof a.parentId === "string" && a.parentId && a.parentId !== a.id
       ? { parentId: a.parentId }
       : {}),
@@ -296,6 +302,9 @@ export function normalizeRecurringRule(raw: unknown): RecurringRule | null {
     fee: toPositiveNumber(r.fee),
     currency: normalizeCurrency(r.currency) ?? DEFAULT_CURRENCY,
     ...(typeof r.note === "string" && r.note.trim() ? { note: r.note } : {}),
+    ...(typeof r.description === "string" && r.description.trim()
+      ? { description: r.description }
+      : {}),
     tags: normalizeTags(r.tags),
     frequency,
     interval: Math.min(interval, 999),
@@ -822,4 +831,72 @@ export function periodStart(period: FinancePeriod, now: Date): string | null {
 /** True when a transaction was recorded noticeably after it happened (> 1 hour). */
 export function wasRecordedLate(tx: FinanceTransaction): boolean {
   return Date.parse(tx.recordedAt) - Date.parse(tx.occurredAt) > 60 * 60 * 1000;
+}
+
+/**
+ * Returns all currencies used across `transactions`, ordered by proximity to `accountId`
+ * in the account hierarchy (same account first, then parent/direct children, then siblings,
+ * then further accounts, then unrelated root trees), and by most recent transaction within
+ * each distance tier.
+ */
+export function getCurrenciesForAccount(
+  accountId: string | undefined,
+  accounts: readonly FinanceAccount[],
+  transactions: readonly FinanceTransaction[]
+): string[] {
+  if (transactions.length === 0) return [];
+
+  const distances = new Map<string, number>();
+
+  if (accountId) {
+    const validIds = new Set(accounts.map((a) => a.id));
+    if (validIds.has(accountId)) {
+      const neighbors = new Map<string, string[]>();
+      const link = (a: string, b: string) => {
+        const list = neighbors.get(a);
+        if (list) list.push(b);
+        else neighbors.set(a, [b]);
+      };
+      for (const acc of accounts) {
+        if (acc.parentId && validIds.has(acc.parentId) && acc.parentId !== acc.id) {
+          link(acc.id, acc.parentId);
+          link(acc.parentId, acc.id);
+        }
+      }
+
+      distances.set(accountId, 0);
+      const queue: string[] = [accountId];
+      for (let i = 0; i < queue.length; i += 1) {
+        const curr = queue[i];
+        const dist = distances.get(curr) ?? 0;
+        for (const next of neighbors.get(curr) ?? []) {
+          if (!distances.has(next)) {
+            distances.set(next, dist + 1);
+            queue.push(next);
+          }
+        }
+      }
+    }
+  }
+
+  const ranked = [...transactions].sort((a, b) => {
+    const da = distances.get(a.accountId) ?? Number.POSITIVE_INFINITY;
+    const db = distances.get(b.accountId) ?? Number.POSITIVE_INFINITY;
+    if (da !== db) return da < db ? -1 : 1;
+    return (
+      b.occurredAt.localeCompare(a.occurredAt) ||
+      b.recordedAt.localeCompare(a.recordedAt) ||
+      b.updatedAt.localeCompare(a.updatedAt)
+    );
+  });
+
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  for (const tx of ranked) {
+    if (!seen.has(tx.currency)) {
+      seen.add(tx.currency);
+      ordered.push(tx.currency);
+    }
+  }
+  return ordered;
 }

@@ -23,22 +23,22 @@ import {
   type DueOccurrence,
   firstIndexAfter,
   generateDueTransactions,
+  getCurrenciesForAccount,
   listDueOccurrences,
   markOccurrenceHandled,
   recurringTransactionId,
   normalizeTags,
   type RecurringInput,
   type RecurringRule,
-  DEFAULT_CURRENCY,
   type FinanceAccount,
   type FinanceTransaction,
-  normalizeCurrency,
   type TransactionInput,
 } from "./finance-utils";
 import { playSound } from "./sound-effects";
+import { updateUiPrefs, useUiPrefs } from "./ui-prefs";
 import { useWorkspaceServer } from "./workspace-server-store";
 
-type AccountPatch = Partial<Pick<FinanceAccount, "name" | "icon">>;
+type AccountPatch = Partial<Pick<FinanceAccount, "name" | "icon" | "tags">>;
 
 export type TransactionDialogRequest =
   | { mode: "new"; accountId?: string; due?: DueOccurrence }
@@ -54,10 +54,10 @@ interface FinanceContextValue {
   transactions: FinanceTransaction[];
   /** Accounts explicitly moved to trash. */
   trashedAccounts: FinanceAccount[];
-  /** Most recently used currency, assumed for the next transaction. */
-  lastCurrency: string;
   /** Every currency used across all recorded transactions. */
   usedCurrencies: string[];
+  /** Currencies ordered by proximity to `accountId` in the account hierarchy, most recent first. */
+  getAccountCurrencies: (accountId?: string) => string[];
   /** Every tag in use, most frequent first. */
   usedTags: string[];
   /** Recurring rules on active accounts. */
@@ -79,9 +79,9 @@ interface FinanceContextValue {
   ) => void;
   /** Dismisses a due occurrence without recording it. */
   skipRecurringOccurrence: (ruleId: string, occurrence: string) => void;
-  /** Whether account views roll up sub-account transactions. */
-  includeSubAccounts: boolean;
-  setIncludeSubAccounts: (value: boolean) => void;
+  /** Whether an account's view rolls up sub-account transactions (stored per-account in local browser prefs). */
+  getIncludeSubAccounts: (accountId: string) => boolean;
+  setIncludeSubAccounts: (accountId: string, value: boolean) => void;
   getAccount: (id: string) => FinanceAccount | undefined;
   /** Looks up any account, including trashed ones. */
   getAnyAccount: (id: string) => FinanceAccount | undefined;
@@ -121,12 +121,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const [allRecurring, setAllRecurring] = useState<RecurringRule[]>([]);
   /** Clock used to decide which confirm-first occurrences are due; ticks every minute. */
   const [nowMs, setNowMs] = useState(0);
-  const [lastCurrency, setLastCurrency] = useState(DEFAULT_CURRENCY);
-  const [includeSubAccounts, setIncludeSubAccounts] = useState(true);
   const [hydratedRevision, setHydratedRevision] = useState(0);
   const [transactionDialog, setTransactionDialog] =
     useState<TransactionDialogRequest | null>(null);
   const lastAppliedRevisionRef = useRef(0);
+  const uiPrefs = useUiPrefs();
 
   const hydrated = hydratedRevision > 0;
 
@@ -139,8 +138,6 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     setAllAccounts(fin.accounts);
     setAllTransactions(fin.transactions);
     setAllRecurring(fin.recurring);
-    setLastCurrency(normalizeCurrency(fin.lastCurrency) ?? DEFAULT_CURRENCY);
-    setIncludeSubAccounts(fin.includeSubAccounts !== false);
     setHydratedRevision(loadRevision);
   }, [initialState, loadRevision, loaded]);
 
@@ -260,7 +257,6 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       setAllRecurring((prev) =>
         prev.map((r) => (r.id === ruleId ? markOccurrenceHandled(r, occurrence) : r))
       );
-      setLastCurrency(tx.currency);
       playSound(tx.kind === "income" ? "income" : "expense");
     },
     [allRecurring]
@@ -292,6 +288,42 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     return [...set].sort();
   }, [allTransactions]);
 
+  const getAccountCurrencies = useCallback(
+    (accountId?: string) =>
+      getCurrenciesForAccount(accountId, accounts, transactions),
+    [accounts, transactions]
+  );
+
+  const excludedSubAccountIds = useMemo(
+    () => new Set(uiPrefs.financeExcludeSubAccountIds ?? []),
+    [uiPrefs.financeExcludeSubAccountIds]
+  );
+
+  const getIncludeSubAccounts = useCallback(
+    (accountId: string) => !excludedSubAccountIds.has(accountId),
+    [excludedSubAccountIds]
+  );
+
+  const setIncludeSubAccounts = useCallback(
+    (accountId: string, value: boolean) => {
+      if (!accountId) return;
+      updateUiPrefs((prev) => {
+        const current = prev.financeExcludeSubAccountIds ?? [];
+        const has = current.includes(accountId);
+        if (value && !has) return prev;
+        if (!value && has) return prev;
+        const next = value
+          ? current.filter((id) => id !== accountId)
+          : [...current, accountId];
+        return {
+          ...prev,
+          financeExcludeSubAccountIds: next.length > 0 ? next : undefined,
+        };
+      });
+    },
+    []
+  );
+
   const getAccount = useCallback(
     (id: string) => (hiddenIds.has(id) ? undefined : allById.get(id)),
     [allById, hiddenIds]
@@ -322,6 +354,11 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         if ("icon" in patch) {
           if (patch.icon) next.icon = patch.icon;
           else delete next.icon;
+        }
+        if ("tags" in patch) {
+          const clean = normalizeTags(patch.tags);
+          if (clean.length > 0) next.tags = clean;
+          else delete next.tags;
         }
         return next;
       })
@@ -451,7 +488,6 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const addTransaction = useCallback((input: TransactionInput) => {
     const tx = buildTransaction(input);
     setAllTransactions((prev) => [...prev, tx]);
-    setLastCurrency(tx.currency);
     playSound(tx.kind === "income" ? "income" : "expense");
     return tx;
   }, []);
@@ -470,8 +506,6 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
           };
         })
       );
-      const currency = normalizeCurrency(input.currency);
-      if (currency) setLastCurrency(currency);
     },
     []
   );
@@ -495,6 +529,9 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       amount: template.amount,
       fee: template.fee,
       currency: template.currency,
+      ...(input.description?.trim()
+        ? { description: input.description.trim() }
+        : {}),
       tags: normalizeTags(input.tags),
       frequency: input.frequency,
       interval: Math.max(1, Math.min(999, Math.floor(input.interval) || 1)),
@@ -514,7 +551,6 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       updatedAt: now,
     };
     setAllRecurring((prev) => [...prev, rule]);
-    setLastCurrency(rule.currency);
     return rule;
   }, []);
 
@@ -534,8 +570,6 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
           : r
       )
     );
-    const currency = normalizeCurrency(input.currency);
-    if (currency) setLastCurrency(currency);
   }, []);
 
   const setRecurringPaused = useCallback((id: string, paused: boolean) => {
@@ -575,10 +609,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       accounts: allAccounts,
       transactions: allTransactions,
       recurring: allRecurring,
-      lastCurrency,
-      includeSubAccounts,
     }),
-    [allAccounts, allTransactions, allRecurring, lastCurrency, includeSubAccounts]
+    [allAccounts, allTransactions, allRecurring]
   );
 
   const importAccount = useCallback(
@@ -588,8 +620,6 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
           accounts: allAccounts,
           transactions: allTransactions,
           recurring: allRecurring,
-          lastCurrency,
-          includeSubAccounts,
         },
         bundle
       );
@@ -605,7 +635,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         recurringCount: bundle.recurring.length,
       };
     },
-    [allAccounts, allTransactions, allRecurring, lastCurrency, includeSubAccounts]
+    [allAccounts, allTransactions, allRecurring]
   );
 
   const value = useMemo<FinanceContextValue>(
@@ -615,8 +645,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       accounts,
       transactions,
       trashedAccounts,
-      lastCurrency,
       usedCurrencies,
+      getAccountCurrencies,
       usedTags,
       recurringRules,
       getRecurringRule,
@@ -627,7 +657,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       dueOccurrences,
       confirmRecurringOccurrence,
       skipRecurringOccurrence,
-      includeSubAccounts,
+      getIncludeSubAccounts,
       setIncludeSubAccounts,
       getAccount,
       getAnyAccount,
@@ -652,8 +682,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       accounts,
       transactions,
       trashedAccounts,
-      lastCurrency,
       usedCurrencies,
+      getAccountCurrencies,
       usedTags,
       recurringRules,
       getRecurringRule,
@@ -664,7 +694,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       dueOccurrences,
       confirmRecurringOccurrence,
       skipRecurringOccurrence,
-      includeSubAccounts,
+      getIncludeSubAccounts,
+      setIncludeSubAccounts,
       getAccount,
       getAnyAccount,
       createAccount,

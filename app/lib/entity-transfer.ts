@@ -662,8 +662,6 @@ export function prepareAccountImport(
       accounts: mergedAccounts,
       transactions: [...current.transactions, ...remappedTransactions],
       recurring: [...current.recurring, ...remappedRecurring],
-      lastCurrency: current.lastCurrency,
-      includeSubAccounts: current.includeSubAccounts,
     },
     rootAccount,
   };

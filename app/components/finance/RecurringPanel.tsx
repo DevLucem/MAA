@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { Icon } from "../../assets/icons";
 import { useFinance } from "../../lib/finance-store";
 import { stripMarkdownLinks } from "../../lib/inline-links";
+import { markdownToPreviewText } from "../../lib/rich-markdown";
 import { RichLinkText } from "../RichLinkText";
 import {
   accountDisplayName,
@@ -136,6 +137,13 @@ export function RecurringPanel({
                       {describeSchedule(rule)} · {rule.autoAdd ? "Auto" : "Confirm"} · {status}
                       {showAccount && ` · ${accountDisplayName(account)}`}
                     </span>
+                    {rule.description && (
+                      <span className="mt-0.5 block truncate text-[11px] text-muted/90">
+                        <RichLinkText
+                          text={markdownToPreviewText(rule.description)}
+                        />
+                      </span>
+                    )}
                     {rule.tags.length > 0 && (
                       <span className="mt-1 flex flex-wrap gap-1">
                         {rule.tags.map((tag) => (

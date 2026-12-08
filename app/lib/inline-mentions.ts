@@ -271,13 +271,42 @@ export function collectWorkspaceTags(
 
   for (const doc of corpus.docs) {
     if (doc.trashedAt) continue;
-    const seenInDoc = new Set<string>(extractInlineTags(doc.title));
+    const seenInDoc = new Set<string>([
+      ...(doc.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean),
+      ...extractInlineTags(doc.title),
+    ]);
     for (const block of collectDocBlocksFlat(doc.blocks)) {
       for (const tag of extractInlineTags(block.text)) {
         seenInDoc.add(tag);
       }
     }
     for (const tag of seenInDoc) bump(tag);
+  }
+
+  for (const account of corpus.accounts) {
+    if (account.trashedAt) continue;
+    const seenInAccount = new Set<string>([
+      ...(account.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean),
+      ...extractInlineTags(account.name),
+    ]);
+    for (const tag of seenInAccount) bump(tag);
+  }
+
+  for (const project of corpus.projects) {
+    if (project.trashedAt) continue;
+    const seenInProject = new Set<string>([
+      ...(project.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean),
+      ...extractInlineTags(project.name),
+    ]);
+    for (const tag of seenInProject) bump(tag);
+  }
+
+  for (const section of corpus.sections) {
+    const seenInSection = new Set<string>([
+      ...(section.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean),
+      ...extractInlineTags(section.name),
+    ]);
+    for (const tag of seenInSection) bump(tag);
   }
 
   for (const task of corpus.tasks) {
@@ -327,31 +356,130 @@ export function searchWorkspaceItems(
   const results: WorkspaceSearchResult[] = [];
 
   if (isTagSearch) {
+    const formatTagsSnippet = (tags: Iterable<string>): string | undefined => {
+      const list = Array.from(tags);
+      return list.length > 0 ? list.map((t) => `#${t}`).join(" ") : undefined;
+    };
+
     for (const doc of corpus.docs) {
       if (doc.trashedAt) continue;
+      const explicitTags = (doc.tags ?? [])
+        .map((t) => t.trim().toLowerCase())
+        .filter(Boolean);
       const titleTags = extractInlineTags(doc.title);
       const flatBlocks = collectDocBlocksFlat(doc.blocks);
+      const matchedExplicit = explicitTags.some((t) =>
+        tagNeedle ? t.startsWith(tagNeedle) : true
+      );
+      const matchedTitle = titleTags.some((t) =>
+        tagNeedle ? t.startsWith(tagNeedle) : true
+      );
       const matchedBlock = flatBlocks.find((b) =>
         extractInlineTags(b.text).some((t) =>
           tagNeedle ? t.startsWith(tagNeedle) : true
         )
       );
-      const matchedTitle = titleTags.some((t) =>
-        tagNeedle ? t.startsWith(tagNeedle) : true
-      );
-      if (matchedTitle || matchedBlock) {
-        const snippetSource = matchedBlock?.text ?? doc.title;
+      if (matchedExplicit || matchedTitle || matchedBlock) {
+        const snippet = matchedExplicit
+          ? formatTagsSnippet(explicitTags)
+          : buildSnippet(matchedBlock?.text ?? doc.title, `#${tagNeedle}`);
         results.push({
           id: `tag-doc:${doc.id}`,
           kind: "page",
           badge: "Page",
           label: stripMarkdownLinks(doc.title).trim() || "Untitled",
-          snippet: buildSnippet(snippetSource, `#${tagNeedle}`),
-          href: matchedBlock
-            ? buildDocHref(doc, matchedBlock.id)
-            : buildDocHref(doc),
+          snippet,
+          href:
+            !matchedExplicit && !matchedTitle && matchedBlock
+              ? buildDocHref(doc, matchedBlock.id)
+              : buildDocHref(doc),
           icon: doc.icon,
-          score: matchedTitle ? 10 : 8,
+          score: matchedExplicit || matchedTitle ? 10 : 8,
+        });
+      }
+    }
+
+    for (const account of corpus.accounts) {
+      if (account.trashedAt) continue;
+      const tags = new Set([
+        ...(account.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean),
+        ...extractInlineTags(account.name),
+      ]);
+      const matches = Array.from(tags).some((t) =>
+        tagNeedle ? t.startsWith(tagNeedle) : true
+      );
+      if (matches) {
+        results.push({
+          id: `tag-acc:${account.id}`,
+          kind: "account",
+          badge: "Account",
+          label: accountDisplayName(account),
+          snippet: formatTagsSnippet(tags),
+          href: buildFinanceAccountHref(account),
+          icon: account.icon,
+          score: 10,
+        });
+      }
+    }
+
+    for (const project of corpus.projects) {
+      if (project.trashedAt) continue;
+      const tags = new Set([
+        ...(project.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean),
+        ...extractInlineTags(project.name),
+      ]);
+      const matches = Array.from(tags).some((t) =>
+        tagNeedle ? t.startsWith(tagNeedle) : true
+      );
+      if (matches) {
+        results.push({
+          id: `tag-proj:${project.id}`,
+          kind: "project",
+          badge: "Project",
+          label: projectDisplayName(project),
+          snippet: formatTagsSnippet(tags),
+          href: buildTodoProjectSlugHref(project),
+          icon: project.icon,
+          score: 10,
+        });
+      }
+    }
+
+    const sectionsByContainer = new Map<string, TodoSection[]>();
+    for (const sec of corpus.sections) {
+      const key = sec.projectId ?? "__inbox__";
+      const list = sectionsByContainer.get(key) ?? [];
+      list.push(sec);
+      sectionsByContainer.set(key, list);
+    }
+
+    for (const sec of corpus.sections) {
+      const project =
+        sec.projectId !== null ? projectsById.get(sec.projectId) : undefined;
+      if (sec.projectId !== null && (!project || project.trashedAt)) continue;
+      const tags = new Set([
+        ...(sec.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean),
+        ...extractInlineTags(sec.name),
+      ]);
+      const matches = Array.from(tags).some((t) =>
+        tagNeedle ? t.startsWith(tagNeedle) : true
+      );
+      if (matches) {
+        const containerSecs =
+          sectionsByContainer.get(sec.projectId ?? "__inbox__") ?? [];
+        const pathLabel = getSectionPathLabel(containerSecs, sec.id);
+        results.push({
+          id: `tag-sec:${sec.id}`,
+          kind: "section",
+          badge: "Section",
+          label: pathLabel || sec.name,
+          subtitle: project ? projectDisplayName(project) : "Inbox",
+          snippet: formatTagsSnippet(tags),
+          href: project
+            ? buildTodoProjectHref(project, sec)
+            : buildTodoInboxHref(sec),
+          icon: project?.icon,
+          score: 9,
         });
       }
     }
@@ -383,6 +511,7 @@ export function searchWorkspaceItems(
           badge: task.completed ? "Done task" : "Task",
           label: stripMarkdownLinks(task.title).trim() || "Untitled task",
           subtitle: project ? projectDisplayName(project) : "Inbox",
+          snippet: formatTagsSnippet(tags),
           href: buildTodoTaskHref(task, project, section),
           taskId: task.id,
           score: task.completed ? 4 : 9,
@@ -412,6 +541,7 @@ export function searchWorkspaceItems(
             tx.currency,
             { signed: true }
           )}`,
+          snippet: formatTagsSnippet(tags),
           href: buildFinanceAccountHref(account, tx),
           icon: account.icon,
           score: 8,
