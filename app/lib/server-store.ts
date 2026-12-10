@@ -1,6 +1,16 @@
-import { watch as watchFs, type FSWatcher } from "node:fs";
+import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
 import path from "node:path";
+import {
+  createSqliteSnapshot,
+  getSqliteDb,
+  inspectSqliteSnapshot,
+  readMetaFromDb,
+  readWorkspaceFromDb,
+  readWorkspaceFromSqliteSnapshot,
+  updateMaxBackupsInDb,
+  writeWorkspaceToDb,
+} from "./sqlite-store";
 import {
   createEmptyWorkspaceState,
   type DomainVersions,
@@ -11,14 +21,12 @@ import {
 
 const DATA_DIR = path.join(process.cwd(), "data");
 const BACKUPS_DIR = path.join(DATA_DIR, "backups");
-const BACKUPS_SETTINGS_FILE = path.join(BACKUPS_DIR, "settings.json");
-const STORE_FILE = path.join(DATA_DIR, "store.json");
+const SQLITE_FILE = path.join(DATA_DIR, "store.sqlite");
 const SEED_FILE = path.join(process.cwd(), "app", "data.json");
 
 export const DEFAULT_MAX_BACKUPS = 100;
 const MIN_MAX_BACKUPS = 1;
 const MAX_MAX_BACKUPS = 1000;
-const RETRYABLE_RENAME_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
 const ALL_DOMAINS: readonly WorkspaceDomain[] = [
   "docs",
   "finance",
@@ -32,7 +40,13 @@ export interface StoreChangeEvent {
   updatedAt: string;
   changedDomains: WorkspaceDomain[];
   clientId?: string;
-  source: "save" | "external";
+  source: "save";
+}
+
+export interface ServerStoreMeta {
+  version: number;
+  domainVersions: DomainVersions;
+  updatedAt: string;
 }
 
 export interface SaveStoreOptions {
@@ -59,29 +73,38 @@ type StoreListener = (event: StoreChangeEvent) => void;
 
 interface GlobalStoreRuntime {
   __maaStoreWriteChain?: Promise<unknown>;
-  __maaStoreListeners?: Set<StoreListener>;
-  __maaStoreWatcher?: FSWatcher | null;
-  __maaLastOwnWriteMtimeMs?: number;
-  __maaExternalWatchTimer?: ReturnType<typeof setTimeout> | null;
+  __maaStoreEmitter?: EventEmitter;
 }
 
 const runtime = globalThis as GlobalStoreRuntime;
 
-function getListeners(): Set<StoreListener> {
-  if (!runtime.__maaStoreListeners) {
-    runtime.__maaStoreListeners = new Set();
+function getStoreEmitter(): EventEmitter {
+  if (!runtime.__maaStoreEmitter) {
+    const emitter = new EventEmitter();
+    emitter.setMaxListeners(0);
+    runtime.__maaStoreEmitter = emitter;
   }
-  return runtime.__maaStoreListeners;
+  return runtime.__maaStoreEmitter;
 }
 
-function emitStoreChange(event: StoreChangeEvent) {
-  for (const listener of getListeners()) {
+function emitStoreChange(event: StoreChangeEvent): void {
+  const emitter = getStoreEmitter();
+  for (const listener of emitter.listeners("change") as StoreListener[]) {
     try {
       listener(event);
     } catch {
       // Ignore individual subscriber errors
     }
   }
+}
+
+/** Subscribes to live workspace change events emitted via Node `EventEmitter` after SQLite commits. */
+export function subscribeToStoreChanges(listener: StoreListener): () => void {
+  const emitter = getStoreEmitter();
+  emitter.on("change", listener);
+  return () => {
+    emitter.off("change", listener);
+  };
 }
 
 function isNodeErrorWithCode(
@@ -96,16 +119,6 @@ function isNodeErrorWithCode(
   );
 }
 
-function isRetryableRenameError(error: unknown): boolean {
-  if (!error || typeof error !== "object" || !("code" in error)) return false;
-  const code = (error as NodeJS.ErrnoException).code;
-  return typeof code === "string" && RETRYABLE_RENAME_CODES.has(code);
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 function withStoreWriteLock<T>(fn: () => Promise<T>): Promise<T> {
   const previous = runtime.__maaStoreWriteChain ?? Promise.resolve();
   const next = previous.catch(() => undefined).then(fn);
@@ -114,61 +127,6 @@ function withStoreWriteLock<T>(fn: () => Promise<T>): Promise<T> {
     () => undefined
   );
   return next;
-}
-
-function ensureExternalFileWatcher() {
-  if (runtime.__maaStoreWatcher !== undefined) return;
-  try {
-    runtime.__maaStoreWatcher = watchFs(DATA_DIR, (_eventType, filename) => {
-      if (filename && filename !== "store.json") return;
-      if (runtime.__maaExternalWatchTimer) {
-        clearTimeout(runtime.__maaExternalWatchTimer);
-      }
-      runtime.__maaExternalWatchTimer = setTimeout(() => {
-        runtime.__maaExternalWatchTimer = null;
-        void checkExternalDiskChange();
-      }, 180);
-    });
-    runtime.__maaStoreWatcher.unref?.();
-  } catch {
-    runtime.__maaStoreWatcher = null;
-  }
-}
-
-async function checkExternalDiskChange() {
-  if (getListeners().size === 0) return;
-  try {
-    const stat = await fs.stat(STORE_FILE);
-    if (
-      runtime.__maaLastOwnWriteMtimeMs !== undefined &&
-      Math.abs(stat.mtimeMs - runtime.__maaLastOwnWriteMtimeMs) < 5
-    ) {
-      return;
-    }
-    const raw = await fs.readFile(STORE_FILE, "utf8");
-    const parsed: unknown = JSON.parse(raw);
-    const state = normalizeServerWorkspaceState(parsed, { preserveHtml: true });
-    runtime.__maaLastOwnWriteMtimeMs = stat.mtimeMs;
-    emitStoreChange({
-      version: state.version,
-      domainVersions: state.domainVersions,
-      updatedAt: state.updatedAt,
-      changedDomains: [...ALL_DOMAINS],
-      source: "external",
-    });
-  } catch {
-    // Ignore transient reads while an external writer is mid-save
-  }
-}
-
-/** Subscribes to live workspace change events (saves + external edits on disk). */
-export function subscribeToStoreChanges(listener: StoreListener): () => void {
-  const listeners = getListeners();
-  listeners.add(listener);
-  ensureExternalFileWatcher();
-  return () => {
-    listeners.delete(listener);
-  };
 }
 
 function clampMaxBackups(raw: unknown): number {
@@ -181,15 +139,107 @@ function clampMaxBackups(raw: unknown): number {
   );
 }
 
+async function readSeedState(): Promise<ServerWorkspaceState> {
+  const now = new Date().toISOString();
+  try {
+    const rawSeed = await fs.readFile(SEED_FILE, "utf8");
+    const parsedSeed: unknown = JSON.parse(rawSeed);
+    return {
+      ...normalizeServerWorkspaceState(parsedSeed, { preserveHtml: true }),
+      updatedAt: now,
+    };
+  } catch (error) {
+    if (isNodeErrorWithCode(error, "ENOENT")) {
+      return createEmptyWorkspaceState(now);
+    }
+    throw error;
+  }
+}
+
+async function ensureInitializedDb() {
+  const db = getSqliteDb(SQLITE_FILE);
+  if (readMetaFromDb(db)) return db;
+
+  return withStoreWriteLock(async () => {
+    if (readMetaFromDb(db)) return db;
+    const seeded = await readSeedState();
+    writeWorkspaceToDb(db, seeded, ALL_DOMAINS, DEFAULT_MAX_BACKUPS);
+    return db;
+  });
+}
+
+/** Reads lightweight workspace version metadata from SQLite without hydrating domain tables. */
+export async function readServerStoreMeta(): Promise<ServerStoreMeta> {
+  const db = await ensureInitializedDb();
+  const meta = readMetaFromDb(db);
+  if (!meta) {
+    const state = await readOrSeedServerStore();
+    return {
+      version: state.version,
+      domainVersions: state.domainVersions,
+      updatedAt: state.updatedAt,
+    };
+  }
+  return {
+    version: meta.version,
+    domainVersions: meta.domainVersions,
+    updatedAt: meta.updatedAt,
+  };
+}
+
+/** Reads `data/store.sqlite`, initializing a fresh seeded database on first run. */
+export async function readOrSeedServerStore(): Promise<ServerWorkspaceState> {
+  const db = await ensureInitializedDb();
+  const state = readWorkspaceFromDb(db);
+  if (state) return state;
+
+  return withStoreWriteLock(async () => {
+    const existing = readWorkspaceFromDb(db);
+    if (existing) return existing;
+    const seeded = await readSeedState();
+    writeWorkspaceToDb(db, seeded, ALL_DOMAINS, DEFAULT_MAX_BACKUPS);
+    return seeded;
+  });
+}
+
+function sanitizeDirtyDomains(raw?: WorkspaceDomain[]): WorkspaceDomain[] {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return [...ALL_DOMAINS];
+  }
+  const set = new Set<WorkspaceDomain>();
+  for (const d of raw) {
+    if (d === "docs" || d === "finance" || d === "todos" || d === "agent") {
+      set.add(d);
+    }
+  }
+  return set.size > 0 ? [...set] : [...ALL_DOMAINS];
+}
+
+export interface ServerBackupEntry {
+  id: string;
+  createdAt: string;
+  sizeBytes: number;
+  version: number;
+  imported: boolean;
+  counts: {
+    docs: number;
+    tasks: number;
+    transactions: number;
+    sessions: number;
+  };
+}
+
+const BACKUP_FILENAME_RE = /^store(?:-imported)?-[0-9T-]+Z\.(?:sqlite|json)$/;
+
+function isValidBackupId(id: string): boolean {
+  return BACKUP_FILENAME_RE.test(id);
+}
+
 /** Reads the persisted maximum backup retention count (defaults to 100). */
 export async function getMaxBackupsSetting(): Promise<number> {
-  try {
-    const raw = await fs.readFile(BACKUPS_SETTINGS_FILE, "utf8");
-    const parsed = JSON.parse(raw) as { maxBackups?: unknown };
-    return clampMaxBackups(parsed?.maxBackups);
-  } catch {
-    return DEFAULT_MAX_BACKUPS;
-  }
+  const db = await ensureInitializedDb();
+  const meta = readMetaFromDb(db);
+  return clampMaxBackups(meta?.maxBackups);
 }
 
 async function pruneOldestBackups(maxBackups: number): Promise<void> {
@@ -215,8 +265,9 @@ async function pruneOldestBackups(maxBackups: number): Promise<void> {
     })
   );
 
-  // Oldest first so we delete from the oldest
-  withMtime.sort((a, b) => a.mtimeMs - b.mtimeMs || a.name.localeCompare(b.name));
+  withMtime.sort(
+    (a, b) => a.mtimeMs - b.mtimeMs || a.name.localeCompare(b.name)
+  );
   const toDelete = withMtime.slice(0, withMtime.length - maxBackups);
   await Promise.all(
     toDelete.map((item) =>
@@ -225,18 +276,17 @@ async function pruneOldestBackups(maxBackups: number): Promise<void> {
   );
 }
 
-async function writeRollingBackup(
-  previousRaw: string | null,
+async function writeRollingSqliteBackup(
+  db: ReturnType<typeof getSqliteDb>,
   prefix: "store" | "store-imported" = "store"
 ): Promise<string | null> {
-  if (!previousRaw) return null;
   try {
     await fs.mkdir(BACKUPS_DIR, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-    const backupName = `${prefix}-${stamp}.json`;
-    await fs.writeFile(path.join(BACKUPS_DIR, backupName), previousRaw, "utf8");
+    const backupName = `${prefix}-${stamp}.sqlite`;
+    createSqliteSnapshot(db, path.join(BACKUPS_DIR, backupName));
 
-    const maxBackups = await getMaxBackupsSetting();
+    const maxBackups = clampMaxBackups(readMetaFromDb(db)?.maxBackups);
     await pruneOldestBackups(maxBackups);
     return backupName;
   } catch {
@@ -245,113 +295,9 @@ async function writeRollingBackup(
   }
 }
 
-async function atomicWriteJson(filePath: string, data: unknown): Promise<void> {
-  const dir = path.dirname(filePath);
-  await fs.mkdir(dir, { recursive: true });
-
-  const json = `${JSON.stringify(data, null, 2)}\n`;
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.${Math.random()
-    .toString(36)
-    .slice(2, 8)}.tmp`;
-
-  try {
-    await fs.writeFile(tmpPath, json, "utf8");
-
-    const maxAttempts = 6;
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      try {
-        await fs.rename(tmpPath, filePath);
-        const stat = await fs.stat(filePath).catch(() => null);
-        if (stat) {
-          runtime.__maaLastOwnWriteMtimeMs = stat.mtimeMs;
-        }
-        return;
-      } catch (error) {
-        if (!isRetryableRenameError(error)) {
-          throw error;
-        }
-        if (attempt === maxAttempts) {
-          await fs.writeFile(filePath, json, "utf8");
-          await fs.unlink(tmpPath).catch(() => undefined);
-          const stat = await fs.stat(filePath).catch(() => null);
-          if (stat) {
-            runtime.__maaLastOwnWriteMtimeMs = stat.mtimeMs;
-          }
-          return;
-        }
-        await sleep(25 * attempt);
-      }
-    }
-  } catch (error) {
-    await fs.unlink(tmpPath).catch(() => undefined);
-    throw error;
-  }
-}
-
-async function readSeedState(): Promise<ServerWorkspaceState> {
-  const now = new Date().toISOString();
-  try {
-    const rawSeed = await fs.readFile(SEED_FILE, "utf8");
-    const parsedSeed: unknown = JSON.parse(rawSeed);
-    return {
-      ...normalizeServerWorkspaceState(parsedSeed, { preserveHtml: true }),
-      updatedAt: now,
-    };
-  } catch (error) {
-    if (isNodeErrorWithCode(error, "ENOENT")) {
-      return createEmptyWorkspaceState(now);
-    }
-    throw error;
-  }
-}
-
-/** Reads `data/store.json`, seeding it atomically from `app/data.json` on first run. */
-export async function readOrSeedServerStore(): Promise<ServerWorkspaceState> {
-  try {
-    const raw = await fs.readFile(STORE_FILE, "utf8");
-    const parsed: unknown = JSON.parse(raw);
-    return normalizeServerWorkspaceState(parsed, { preserveHtml: true });
-  } catch (error) {
-    if (!isNodeErrorWithCode(error, "ENOENT")) {
-      throw error;
-    }
-  }
-
-  return withStoreWriteLock(async () => {
-    try {
-      const existingRaw = await fs.readFile(STORE_FILE, "utf8");
-      const existingParsed: unknown = JSON.parse(existingRaw);
-      return normalizeServerWorkspaceState(existingParsed, {
-        preserveHtml: true,
-      });
-    } catch (error) {
-      if (!isNodeErrorWithCode(error, "ENOENT")) {
-        throw error;
-      }
-    }
-
-    const seeded = await readSeedState();
-    await atomicWriteJson(STORE_FILE, seeded);
-    return seeded;
-  });
-}
-
-function sanitizeDirtyDomains(raw?: WorkspaceDomain[]): WorkspaceDomain[] {
-  if (!Array.isArray(raw) || raw.length === 0) {
-    return [...ALL_DOMAINS];
-  }
-  const set = new Set<WorkspaceDomain>();
-  for (const d of raw) {
-    if (d === "docs" || d === "finance" || d === "todos" || d === "agent") {
-      set.add(d);
-    }
-  }
-  return set.size > 0 ? [...set] : [...ALL_DOMAINS];
-}
-
 /**
- * Merges dirty domains onto the latest disk state with optimistic concurrency protection,
- * creates a rolling backup, atomically persists `data/store.json`, and broadcasts to SSE clients.
+ * Merges dirty domains onto the latest SQLite state with optimistic concurrency protection,
+ * writes a rolling `.sqlite` snapshot, commits atomically, and broadcasts via `EventEmitter`.
  */
 export async function saveServerStore(
   rawPayload: unknown,
@@ -362,24 +308,11 @@ export async function saveServerStore(
       ? (rawPayload as Record<string, unknown>)
       : {};
   const domainsToSave = sanitizeDirtyDomains(options.dirtyDomains);
+  const db = await ensureInitializedDb();
 
   return withStoreWriteLock(async () => {
-    let previousRaw: string | null = null;
-    try {
-      previousRaw = await fs.readFile(STORE_FILE, "utf8");
-    } catch (error) {
-      if (!isNodeErrorWithCode(error, "ENOENT")) {
-        throw error;
-      }
-    }
+    const current = readWorkspaceFromDb(db) ?? (await readSeedState());
 
-    const current = previousRaw
-      ? normalizeServerWorkspaceState(JSON.parse(previousRaw) as unknown, {
-          preserveHtml: true,
-        })
-      : await readSeedState();
-
-    // Optimistic concurrency check per dirty domain (skipped only on explicit force save)
     if (!options.force) {
       const conflictDomains: WorkspaceDomain[] = [];
       for (const domain of domainsToSave) {
@@ -402,7 +335,6 @@ export async function saveServerStore(
       }
     }
 
-    // Merge only the dirty domains onto the latest disk state so untouched domains are never clobbered
     const mergedRaw: Record<string, unknown> = {
       format: current.format,
       schemaVersion: current.schemaVersion,
@@ -444,8 +376,8 @@ export async function saveServerStore(
       updatedAt: new Date().toISOString(),
     };
 
-    await writeRollingBackup(previousRaw);
-    await atomicWriteJson(STORE_FILE, nextState);
+    await writeRollingSqliteBackup(db);
+    writeWorkspaceToDb(db, nextState, domainsToSave);
 
     emitStoreChange({
       version: nextState.version,
@@ -464,27 +396,7 @@ export async function saveServerStore(
   });
 }
 
-export interface ServerBackupEntry {
-  id: string;
-  createdAt: string;
-  sizeBytes: number;
-  version: number;
-  imported: boolean;
-  counts: {
-    docs: number;
-    tasks: number;
-    transactions: number;
-    sessions: number;
-  };
-}
-
-const BACKUP_FILENAME_RE = /^store(?:-imported)?-[0-9T-]+Z\.json$/;
-
-function isValidBackupId(id: string): boolean {
-  return BACKUP_FILENAME_RE.test(id);
-}
-
-/** Lists rolling backups in `data/backups/`, newest first, with lightweight summary metadata. */
+/** Lists rolling backups in `data/backups/` (`.sqlite` and legacy `.json`), newest first. */
 export async function listServerBackups(): Promise<ServerBackupEntry[]> {
   let entries: string[];
   try {
@@ -502,10 +414,21 @@ export async function listServerBackups(): Promise<ServerBackupEntry[]> {
     entries.map(async (id): Promise<ServerBackupEntry | null> => {
       const fullPath = path.join(BACKUPS_DIR, id);
       try {
-        const [stat, raw] = await Promise.all([
-          fs.stat(fullPath),
-          fs.readFile(fullPath, "utf8"),
-        ]);
+        const stat = await fs.stat(fullPath);
+        if (id.endsWith(".sqlite")) {
+          const summary = inspectSqliteSnapshot(fullPath);
+          if (!summary) return null;
+          return {
+            id,
+            createdAt: stat.mtime.toISOString(),
+            sizeBytes: stat.size,
+            version: summary.version,
+            imported: id.startsWith("store-imported-"),
+            counts: summary.counts,
+          };
+        }
+
+        const raw = await fs.readFile(fullPath, "utf8");
         const parsed = JSON.parse(raw) as unknown;
         const normalized = normalizeServerWorkspaceState(parsed, {
           preserveHtml: true,
@@ -538,14 +461,14 @@ export async function listServerBackups(): Promise<ServerBackupEntry[]> {
     );
 }
 
-/** Updates maximum backup retention count and prunes oldest backups beyond the limit. */
+/** Updates maximum backup retention count in SQLite and prunes oldest backups beyond the limit. */
 export async function setMaxBackupsSetting(
   rawMax: number
 ): Promise<{ maxBackups: number; backups: ServerBackupEntry[] }> {
   const maxBackups = clampMaxBackups(rawMax);
+  const db = await ensureInitializedDb();
   await withStoreWriteLock(async () => {
-    await fs.mkdir(BACKUPS_DIR, { recursive: true });
-    await atomicWriteJson(BACKUPS_SETTINGS_FILE, { maxBackups });
+    updateMaxBackupsInDb(db, maxBackups);
     await pruneOldestBackups(maxBackups);
   });
   const backups = await listServerBackups();
@@ -556,65 +479,72 @@ export async function setMaxBackupsSetting(
 export async function importServerBackup(
   rawPayload: unknown
 ): Promise<{ id: string; backups: ServerBackupEntry[] }> {
-  if (!rawPayload || typeof rawPayload !== "object" || Array.isArray(rawPayload)) {
+  if (
+    !rawPayload ||
+    typeof rawPayload !== "object" ||
+    Array.isArray(rawPayload)
+  ) {
     throw new Error("Invalid backup JSON file");
   }
   const normalized = normalizeServerWorkspaceState(rawPayload, {
     preserveHtml: true,
   });
   const json = `${JSON.stringify(normalized, null, 2)}\n`;
+  const db = await ensureInitializedDb();
 
   const createdId = await withStoreWriteLock(async () => {
-    const id = await writeRollingBackup(json, "store-imported");
-    if (!id) {
-      throw new Error("Failed to save imported backup");
-    }
-    return id;
+    await fs.mkdir(BACKUPS_DIR, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const backupName = `store-imported-${stamp}.json`;
+    await fs.writeFile(path.join(BACKUPS_DIR, backupName), json, "utf8");
+
+    const maxBackups = clampMaxBackups(readMetaFromDb(db)?.maxBackups);
+    await pruneOldestBackups(maxBackups);
+    return backupName;
   });
 
   const backups = await listServerBackups();
   return { id: createdId, backups };
 }
 
-/** Reads raw JSON contents of a single backup file for downloading. */
+/** Reads a single backup file as portable workspace JSON for downloading. */
 export async function readServerBackupRaw(id: string): Promise<string> {
   if (!isValidBackupId(id)) {
     throw new Error("Invalid backup identifier");
   }
   const backupPath = path.join(BACKUPS_DIR, id);
   try {
-    return await fs.readFile(backupPath, "utf8");
+    await fs.access(backupPath);
   } catch (error) {
     if (isNodeErrorWithCode(error, "ENOENT")) {
       throw new Error("Backup file not found");
     }
     throw error;
   }
+
+  if (id.endsWith(".sqlite")) {
+    const state = readWorkspaceFromSqliteSnapshot(backupPath);
+    if (!state) {
+      throw new Error("Backup file not found");
+    }
+    return `${JSON.stringify(state, null, 2)}\n`;
+  }
+
+  return fs.readFile(backupPath, "utf8");
 }
 
-/** Creates an on-demand snapshot of the current `data/store.json` in `data/backups/`. */
+/** Creates an on-demand `.sqlite` snapshot of the current database in `data/backups/`. */
 export async function createManualServerBackup(): Promise<ServerBackupEntry[]> {
+  const db = await ensureInitializedDb();
   await withStoreWriteLock(async () => {
-    let currentRaw: string | null = null;
-    try {
-      currentRaw = await fs.readFile(STORE_FILE, "utf8");
-    } catch (error) {
-      if (!isNodeErrorWithCode(error, "ENOENT")) {
-        throw error;
-      }
-    }
-    if (!currentRaw) {
-      const seeded = await readSeedState();
-      currentRaw = `${JSON.stringify(seeded, null, 2)}\n`;
-    }
-    await writeRollingBackup(currentRaw);
+    await writeRollingSqliteBackup(db);
   });
   return listServerBackups();
 }
 
 /**
- * Restores a backup snapshot from `data/backups/` into `data/store.json`.
- * Saves a safety backup of the current state first and bumps versions so all open tabs live-sync.
+ * Restores a `.sqlite` or `.json` backup from `data/backups/` into `data/store.sqlite`.
+ * Saves a safety snapshot of the current state first and emits an `EventEmitter` change event.
  */
 export async function restoreServerBackup(
   id: string
@@ -623,11 +553,23 @@ export async function restoreServerBackup(
     throw new Error("Invalid backup identifier");
   }
 
+  const db = await ensureInitializedDb();
+
   return withStoreWriteLock(async () => {
     const backupPath = path.join(BACKUPS_DIR, id);
-    let backupRaw: string;
+    let restoredRaw: unknown;
+
     try {
-      backupRaw = await fs.readFile(backupPath, "utf8");
+      if (id.endsWith(".sqlite")) {
+        const snapState = readWorkspaceFromSqliteSnapshot(backupPath);
+        if (!snapState) {
+          throw new Error("Backup file not found");
+        }
+        restoredRaw = snapState;
+      } else {
+        const raw = await fs.readFile(backupPath, "utf8");
+        restoredRaw = JSON.parse(raw) as unknown;
+      }
     } catch (error) {
       if (isNodeErrorWithCode(error, "ENOENT")) {
         throw new Error("Backup file not found");
@@ -635,27 +577,13 @@ export async function restoreServerBackup(
       throw error;
     }
 
-    let previousRaw: string | null = null;
-    try {
-      previousRaw = await fs.readFile(STORE_FILE, "utf8");
-    } catch (error) {
-      if (!isNodeErrorWithCode(error, "ENOENT")) {
-        throw error;
-      }
-    }
+    const currentMeta = readMetaFromDb(db);
+    const currentVersion = currentMeta?.version ?? 1;
+    const restoredNormalized = normalizeServerWorkspaceState(restoredRaw, {
+      preserveHtml: true,
+    });
 
-    const current = previousRaw
-      ? normalizeServerWorkspaceState(JSON.parse(previousRaw) as unknown, {
-          preserveHtml: true,
-        })
-      : await readSeedState();
-
-    const restoredNormalized = normalizeServerWorkspaceState(
-      JSON.parse(backupRaw) as unknown,
-      { preserveHtml: true }
-    );
-
-    const nextVersion = current.version + 1;
+    const nextVersion = currentVersion + 1;
     const nextDomainVersions: DomainVersions = {
       docs: nextVersion,
       finance: nextVersion,
@@ -670,8 +598,8 @@ export async function restoreServerBackup(
       updatedAt: new Date().toISOString(),
     };
 
-    await writeRollingBackup(previousRaw);
-    await atomicWriteJson(STORE_FILE, nextState);
+    await writeRollingSqliteBackup(db);
+    writeWorkspaceToDb(db, nextState, ALL_DOMAINS);
 
     emitStoreChange({
       version: nextState.version,

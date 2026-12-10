@@ -23,7 +23,6 @@ import {
   getDefaultDueDateForRecurrence,
   getNextWeekendIso,
   getNextWeekMondayIso,
-  normalizeLabelName,
   type ParsedQuickTodoToken,
   parseTodoQuickInput,
   PRIORITY_META,
@@ -34,13 +33,12 @@ import {
 } from "../../lib/todos-utils";
 import { useNowTimeHm, useTodayIsoDate } from "../../lib/use-client-date";
 import { useDismissible } from "../../lib/use-dismissible";
-import { useWorkspaceTags } from "../../lib/use-workspace-tags";
 import { RichDescriptionEditor } from "../RichDescriptionEditor";
 import { InlineLinkChips } from "../RichLinkText";
 import { SmartTaskTitleInput } from "./SmartTaskTitleInput";
 import { TodoRecurrenceControl } from "./TodoRecurrenceControl";
 
-type PickerKind = "date" | "priority" | "labels" | "project" | null;
+type PickerKind = "date" | "priority" | "project" | null;
 
 export interface TodoTaskComposerProps {
   mode?: "create" | "edit";
@@ -74,20 +72,10 @@ export function TodoTaskComposer({
 }: TodoTaskComposerProps) {
   const todayIso = useTodayIsoDate() ?? "";
   const nowTimeHm = useNowTimeHm();
-  const { projects, sections, labels: allLabels, upsertLabel, createTask, updateTask } =
-    useTodos();
-  const { tags: globalTags } = useWorkspaceTags();
-
-  const availableTagNames = useMemo(() => {
-    const merged = new Set<string>();
-    for (const lbl of allLabels) merged.add(lbl.name);
-    for (const tag of globalTags) merged.add(tag);
-    return Array.from(merged);
-  }, [allLabels, globalTags]);
+  const { projects, sections, createTask, updateTask } = useTodos();
 
   const titleInputId = useId();
   const descInputId = useId();
-  const newLabelInputId = useId();
   const pickerContainerRef = useRef<HTMLDivElement>(null);
 
   const [title, setTitle] = useState(task?.title ?? "");
@@ -131,7 +119,6 @@ export function TodoTaskComposer({
     section?: boolean;
   }>({});
   const [openPicker, setOpenPicker] = useState<PickerKind>(null);
-  const [newLabelText, setNewLabelText] = useState("");
 
   useDismissible(openPicker !== null, [pickerContainerRef], () =>
     setOpenPicker(null)
@@ -220,20 +207,8 @@ export function TodoTaskComposer({
     );
   }, [effectiveDueDate, effectiveDueEndTime, effectiveDueTime, nowTimeHm, todayIso]);
 
-  const handleToggleLabel = (rawName: string) => {
-    const norm = normalizeLabelName(rawName);
-    if (!norm) return;
-    setSelectedLabels((prev) =>
-      prev.includes(norm) ? prev.filter((l) => l !== norm) : [...prev, norm]
-    );
-  };
-
-  const handleCreateInlineLabel = () => {
-    const norm = normalizeLabelName(newLabelText);
-    if (!norm) return;
-    upsertLabel(norm, "blue");
-    setSelectedLabels((prev) => (prev.includes(norm) ? prev : [...prev, norm]));
-    setNewLabelText("");
+  const handleRemoveTag = (tag: string) => {
+    setSelectedLabels((prev) => prev.filter((l) => l !== tag));
   };
 
   const handleSubmit = (event?: FormEvent) => {
@@ -754,94 +729,32 @@ export function TodoTaskComposer({
             )}
           </div>
 
-          {/* Labels button */}
-          <div className="relative">
-            <button
-              type="button"
-              aria-expanded={openPicker === "labels"}
-              onClick={() =>
-                setOpenPicker((curr) => (curr === "labels" ? null : "labels"))
-              }
-              className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-primary ${
-                effectiveLabels.length > 0
-                  ? "border-border bg-secondary/70 font-medium text-foreground"
-                  : "border-border text-muted hover:bg-secondary hover:text-foreground"
-              }`}
-            >
-              <Icon name="tag" className="size-3.5" />
-              <span>
-                {effectiveLabels.length > 0
-                  ? `${effectiveLabels.length} ${effectiveLabels.length === 1 ? "tag" : "tags"}`
-                  : "Tags"}
-              </span>
-            </button>
-
-            {openPicker === "labels" && (
-              <div
-                role="dialog"
-                aria-label="Manage task tags"
-                className="absolute start-0 top-full z-40 mt-1 w-60 rounded-lg border border-border bg-canvas p-2.5 shadow-xl"
-              >
-                <div className="flex items-center gap-1.5">
-                  <label htmlFor={newLabelInputId} className="sr-only">
-                    New tag
-                  </label>
-                  <input
-                    id={newLabelInputId}
-                    type="text"
-                    value={newLabelText}
-                    onChange={(e) => setNewLabelText(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        handleCreateInlineLabel();
-                      }
-                    }}
-                    placeholder="Add #tag…"
-                    className="h-7 min-w-0 flex-1 rounded-md border border-border bg-surface px-2 text-xs text-foreground placeholder:text-muted focus-visible:outline-2 focus-visible:outline-primary"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleCreateInlineLabel}
-                    disabled={!normalizeLabelName(newLabelText)}
-                    className="h-7 rounded-md bg-secondary px-2 text-xs font-medium text-foreground hover:opacity-90 disabled:opacity-40"
+          {/* Attached tags (added via #tag in the title) */}
+          {effectiveLabels.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1" aria-label="Task tags">
+              {effectiveLabels.map((tag) => {
+                const isManual = selectedLabels.includes(tag);
+                return (
+                  <span
+                    key={tag}
+                    className="inline-flex items-center gap-0.5 rounded-full bg-primary/10 py-0.5 ps-2 pe-1 text-[11px] font-medium text-primary"
                   >
-                    Add
-                  </button>
-                </div>
-
-                <div className="mt-2 max-h-40 space-y-0.5 overflow-y-auto">
-                  {availableTagNames.length === 0 ? (
-                    <p className="px-1 py-2 text-center text-xs text-muted">
-                      No tags yet
-                    </p>
-                  ) : (
-                    availableTagNames.map((tagName) => {
-                      const checked = effectiveLabels.includes(tagName);
-                      return (
-                        <label
-                          key={tagName}
-                          className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1 text-xs hover:bg-secondary"
-                        >
-                          <span className="flex min-w-0 items-center gap-2">
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => handleToggleLabel(tagName)}
-                              className="size-3.5 rounded border-border accent-primary"
-                            />
-                            <span className="truncate text-foreground">
-                              #{tagName}
-                            </span>
-                          </span>
-                        </label>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
+                    <span>#{tag}</span>
+                    {isManual && (
+                      <button
+                        type="button"
+                        aria-label={`Remove tag ${tag}`}
+                        onClick={() => handleRemoveTag(tag)}
+                        className="inline-flex size-3.5 items-center justify-center rounded-full hover:bg-primary/20 focus-visible:outline-2 focus-visible:outline-primary"
+                      >
+                        <Icon name="x" className="size-2.5" />
+                      </button>
+                    )}
+                  </span>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Footer: Project/section selector + Cancel / Save */}

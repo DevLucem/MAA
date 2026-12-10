@@ -33,7 +33,6 @@ import {
   formatSlotTimeRange,
   formatTodoDueLabel,
   getDefaultDueDateForRecurrence,
-  normalizeLabelName,
   type ParsedQuickTodoToken,
   parseTodoQuickInput,
   PRIORITY_META,
@@ -52,6 +51,7 @@ import { stripMarkdownLinks } from "../../lib/inline-links";
 import { IconPickerPopover } from "../IconPickerPopover";
 import { RichDescriptionEditor } from "../RichDescriptionEditor";
 import { InlineLinkChips, RichLinkText } from "../RichLinkText";
+import { openWorkspaceSearch } from "../WorkspaceSearchDialog";
 import { SmartTaskTitleInput } from "./SmartTaskTitleInput";
 import { TodoRecurrenceControl } from "./TodoRecurrenceControl";
 import { TodoTaskComposer } from "./TodoTaskComposer";
@@ -575,7 +575,6 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
   const titleId = useId();
   const descId = useId();
   const commentInputId = useId();
-  const newLabelId = useId();
 
   const [draftTitle, setDraftTitle] = useState(task.title);
   const [dismissedTitleSpans, setDismissedTitleSpans] = useState<
@@ -592,7 +591,6 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
   );
   const [addingSubtask, setAddingSubtask] = useState(false);
   const [commentText, setCommentText] = useState("");
-  const [labelInput, setLabelInput] = useState("");
   const [taskLinkCopied, setTaskLinkCopied] = useState(false);
 
   useEffect(() => {
@@ -783,22 +781,9 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
     setCommentText("");
   };
 
-  const handleAddLabel = () => {
-    const norm = normalizeLabelName(labelInput);
-    if (!norm) return;
-    upsertLabel(norm, "blue");
-    if (!task.labels.includes(norm)) {
-      updateTask(task.id, { labels: [...task.labels, norm] });
-    }
-    setLabelInput("");
-  };
-
-  const toggleLabel = (name: string) => {
-    const exists = task.labels.includes(name);
+  const removeTag = (name: string) => {
     updateTask(task.id, {
-      labels: exists
-        ? task.labels.filter((l) => l !== name)
-        : [...task.labels, name],
+      labels: task.labels.filter((l) => l !== name),
     });
   };
 
@@ -1368,58 +1353,47 @@ function TodoTaskDetailInner({ task }: { task: TodoTask }) {
               </div>
             </div>
 
-            {/* Labels */}
+            {/* Tags */}
             <div className="space-y-2">
               <span className="block text-[11px] font-semibold tracking-wider text-muted uppercase">
-                Labels
+                Tags
               </span>
-              <div className="flex flex-wrap gap-1">
-                {labels.map((lbl) => {
-                  const active = task.labels.includes(lbl.name);
-                  return (
-                    <button
-                      key={lbl.name}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => toggleLabel(lbl.name)}
-                      className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                        active
-                          ? `border-primary ${labelColorMap.get(lbl.name) ?? "notion-pill-blue"}`
-                          : "border-border bg-canvas text-muted hover:text-foreground"
+              {task.labels.length > 0 ? (
+                <div className="flex flex-wrap gap-1">
+                  {task.labels.map((tag) => (
+                    <span
+                      key={tag}
+                      className={`inline-flex items-center gap-0.5 rounded-full py-0.5 ps-2 pe-1 text-[11px] font-medium ${
+                        labelColorMap.get(tag) ?? "notion-pill-blue"
                       }`}
                     >
-                      @{lbl.name}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="flex gap-1">
-                <label htmlFor={newLabelId} className="sr-only">
-                  Add label
-                </label>
-                <input
-                  id={newLabelId}
-                  type="text"
-                  value={labelInput}
-                  onChange={(e) => setLabelInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      handleAddLabel();
-                    }
-                  }}
-                  placeholder="Add @label…"
-                  className="h-7 min-w-0 flex-1 rounded-md border border-border bg-canvas px-2 text-xs text-foreground placeholder:text-muted focus-visible:outline-2 focus-visible:outline-primary"
-                />
-                <button
-                  type="button"
-                  onClick={handleAddLabel}
-                  disabled={!normalizeLabelName(labelInput)}
-                  className="h-7 rounded-md border border-border bg-canvas px-2 text-xs font-medium text-foreground hover:bg-secondary disabled:opacity-40"
-                >
-                  Add
-                </button>
-              </div>
+                      <button
+                        type="button"
+                        title={`Search #${tag} across workspace`}
+                        onClick={() => {
+                          closeTaskModal();
+                          openWorkspaceSearch(`#${tag}`);
+                        }}
+                        className="hover:underline focus-visible:outline-2 focus-visible:outline-primary"
+                      >
+                        #{tag}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Remove tag ${tag}`}
+                        onClick={() => removeTag(tag)}
+                        className="inline-flex size-3.5 items-center justify-center rounded-full hover:bg-black/10 focus-visible:outline-2 focus-visible:outline-primary"
+                      >
+                        <Icon name="x" className="size-2.5" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[11px] text-muted">
+                  Type <span className="font-medium">#tag</span> in the title to add
+                </p>
+              )}
             </div>
 
             {/* Footer meta & actions */}

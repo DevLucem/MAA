@@ -29,6 +29,7 @@ import { useDismissible } from "../../lib/use-dismissible";
 import { stripMarkdownLinks } from "../../lib/inline-links";
 import { markdownToPreviewText } from "../../lib/rich-markdown";
 import { RichLinkText } from "../RichLinkText";
+import { openWorkspaceSearch } from "../WorkspaceSearchDialog";
 import { TodoTaskComposer } from "./TodoTaskComposer";
 
 export interface TodoTaskRowProps {
@@ -545,15 +546,21 @@ export function TodoTaskRow({
                   </button>
                 )}
 
-                {task.labels.map((lbl) => (
-                  <span
-                    key={lbl}
-                    className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
-                      labelColorByName.get(lbl) ?? "notion-pill-default"
+                {task.labels.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    title={`Search #${tag} across workspace`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openWorkspaceSearch(`#${tag}`);
+                    }}
+                    className={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-primary ${
+                      labelColorByName.get(tag) ?? "notion-pill-default"
                     }`}
                   >
-                    @{lbl}
-                  </span>
+                    #{tag}
+                  </button>
                 ))}
               </div>
 

@@ -37,6 +37,7 @@ import {
   type MentionTriggerKind,
 } from "../lib/inline-mentions";
 import { useTodos } from "../lib/todos-store";
+import { useWorkspaceTags } from "../lib/use-workspace-tags";
 import {
   buildTodoInboxHref,
   buildTodoProjectHref,
@@ -55,7 +56,15 @@ interface MentionSuggestion {
   subtitle?: string;
   href: string;
   icon?: string;
-  fallbackIcon: "document" | "wallet" | "hash" | "list" | "database" | "inbox";
+  fallbackIcon:
+    | "document"
+    | "wallet"
+    | "hash"
+    | "list"
+    | "database"
+    | "inbox"
+    | "tag";
+  tagName?: string;
   moveAction?: {
     projectId?: string | null;
     sectionId?: string | null;
@@ -204,6 +213,7 @@ export function InlineMentionMenu() {
   const { docs, databases } = useDocs();
   const { accounts, transactions } = useFinance();
   const { projects, sections } = useTodos();
+  const { tagEntries } = useWorkspaceTags();
 
   const [active, setActive] = useState<ActiveMentionTarget | null>(null);
   const [selectionState, setSelectionState] = useState<{
@@ -376,6 +386,19 @@ export function InlineMentionMenu() {
     const canMoveTaskProject = inTaskTitle && active.taskCanMove;
 
     if (active.trigger === "#") {
+      const tagItems: MentionSuggestion[] = tagEntries.map((entry) => ({
+        id: `tag:${entry.tag}`,
+        label: `#${entry.tag}`,
+        badge: "Tag",
+        subtitle:
+          entry.count > 0
+            ? `${entry.count} ${entry.count === 1 ? "item" : "items"}`
+            : undefined,
+        href: "",
+        fallbackIcon: "tag" as const,
+        tagName: entry.tag,
+      }));
+
       const projectItems: MentionSuggestion[] = [
         ...(canMoveTaskProject
           ? [
@@ -432,8 +455,8 @@ export function InlineMentionMenu() {
       ];
 
       return inTaskTitle
-        ? [...projectItems, ...otherEntityItems]
-        : [...otherEntityItems, ...projectItems];
+        ? [...projectItems, ...tagItems, ...otherEntityItems]
+        : [...tagItems, ...otherEntityItems, ...projectItems];
     }
 
     // Trigger is "/" -> context-specific sub-entities
@@ -611,16 +634,32 @@ export function InlineMentionMenu() {
     docs,
     projects,
     sections,
+    tagEntries,
     transactions,
   ]);
 
   const filteredItems = useMemo(() => {
     if (!active) return [];
     const q = active.query.trim().toLowerCase();
-    if (!q) return candidateItems.slice(0, 8);
+    if (!q) {
+      if (active.trigger === "#") {
+        const tags = candidateItems.filter((item) => Boolean(item.tagName));
+        const others = candidateItems.filter((item) => !item.tagName);
+        const topTags = tags.slice(0, 4);
+        const topOthers = others.slice(0, 8 - topTags.length);
+        return active.kind === "markdown" && active.isTaskTitle
+          ? [...topOthers.slice(0, 4), ...topTags, ...topOthers.slice(4)].slice(
+              0,
+              8
+            )
+          : [...topTags, ...topOthers].slice(0, 8);
+      }
+      return candidateItems.slice(0, 8);
+    }
     return candidateItems
       .filter(
         (item) =>
+          (item.tagName?.includes(q) ?? false) ||
           item.label.toLowerCase().includes(q) ||
           (item.subtitle?.toLowerCase().includes(q) ?? false) ||
           item.badge.toLowerCase().includes(q)
@@ -665,6 +704,23 @@ export function InlineMentionMenu() {
         }
 
         replaceRange.deleteContents();
+        if (item.tagName) {
+          const tagNode = document.createTextNode(`#${item.tagName} `);
+          replaceRange.insertNode(tagNode);
+          const sel = window.getSelection();
+          if (sel) {
+            const nextRange = document.createRange();
+            nextRange.setStartAfter(tagNode);
+            nextRange.collapse(true);
+            sel.removeAllRanges();
+            sel.addRange(nextRange);
+          }
+          hostEl.focus();
+          hostEl.dispatchEvent(new Event("input", { bubbles: true }));
+          setActive(null);
+          return;
+        }
+
         const anchor = document.createElement("a");
         anchor.setAttribute("href", item.href);
         anchor.textContent = item.label;
@@ -694,6 +750,24 @@ export function InlineMentionMenu() {
       const { inputEl, triggerOffset, caretOffset } = current;
       if (!inputEl.isConnected) {
         setActive(null);
+        return;
+      }
+
+      if (item.tagName) {
+        const inserted = `#${item.tagName} `;
+        const val = inputEl.value;
+        const nextValue =
+          val.slice(0, triggerOffset) + inserted + val.slice(caretOffset);
+        const nextCaret = triggerOffset + inserted.length;
+
+        setNativeInputValue(inputEl, nextValue);
+        setActive(null);
+
+        requestAnimationFrame(() => {
+          if (!inputEl.isConnected) return;
+          inputEl.focus();
+          inputEl.setSelectionRange(nextCaret, nextCaret);
+        });
         return;
       }
 

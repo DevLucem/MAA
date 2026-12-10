@@ -1,6 +1,6 @@
 import { connection } from "next/server";
 import {
-  readOrSeedServerStore,
+  readServerStoreMeta,
   subscribeToStoreChanges,
 } from "@/app/lib/server-store";
 
@@ -58,7 +58,7 @@ export async function GET(request: Request) {
       request.signal.addEventListener("abort", handleAbort);
 
       try {
-        const current = await readOrSeedServerStore();
+        const current = await readServerStoreMeta();
         sendEvent("hello", {
           version: current.version,
           domainVersions: current.domainVersions,

@@ -1,5 +1,8 @@
 import { connection } from "next/server";
-import { readOrSeedServerStore } from "@/app/lib/server-store";
+import {
+  readOrSeedServerStore,
+  readServerStoreMeta,
+} from "@/app/lib/server-store";
 
 export async function GET(request: Request) {
   await connection();
@@ -7,13 +10,13 @@ export async function GET(request: Request) {
   const metaOnly = url.searchParams.get("meta") === "1";
 
   try {
-    const state = await readOrSeedServerStore();
     if (metaOnly) {
+      const meta = await readServerStoreMeta();
       return Response.json(
         {
-          version: state.version,
-          domainVersions: state.domainVersions,
-          updatedAt: state.updatedAt,
+          version: meta.version,
+          domainVersions: meta.domainVersions,
+          updatedAt: meta.updatedAt,
         },
         {
           headers: {
@@ -22,6 +25,8 @@ export async function GET(request: Request) {
         }
       );
     }
+
+    const state = await readOrSeedServerStore();
 
     return Response.json(state, {
       headers: {
