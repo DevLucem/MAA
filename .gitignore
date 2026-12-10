@@ -41,6 +41,4 @@ yarn-error.log*
 next-env.d.ts
 
 # workspace server store
-/data/store.json
-/data/*.tmp
-/data/backups/
+/data/
