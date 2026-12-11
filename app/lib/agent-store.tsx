@@ -543,15 +543,22 @@ export function AgentProvider({ children }: { children: React.ReactNode }) {
       };
 
       const isFirstMessage = activeSession.messages.length === 0;
+      const firstNonEmptyLine =
+        trimmed
+          .split(/\r?\n/)
+          .map((line) => line.trim())
+          .find((line) => line.length > 0) ?? "";
       const titleSeed =
-        trimmed ||
+        firstNonEmptyLine ||
         (validAttachments
           ? validAttachments.length === 1
             ? validAttachments[0].name
             : `${validAttachments[0].name} (+${validAttachments.length - 1})`
           : "Agent Session");
       const nextTitle = isFirstMessage
-        ? titleSeed.slice(0, 44) + (titleSeed.length > 44 ? "…" : "")
+        ? titleSeed.length > 44
+          ? `${titleSeed.slice(0, 43).trimEnd()}…`
+          : titleSeed
         : activeSession.title;
 
       updateSession(sessionId, (session) => ({

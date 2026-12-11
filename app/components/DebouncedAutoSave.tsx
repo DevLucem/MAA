@@ -67,12 +67,9 @@ export function DebouncedAutoSave() {
     serverDomainVersions,
     canSave,
     needsInitialUpload,
-    conflictState,
     markInitialUploadDone,
     reportSaveStatus,
     applySavedMeta,
-    reportConflict,
-    clearConflict,
     applyServerSnapshot,
     setSyncBusyChecker,
     reloadFromServer,
@@ -158,7 +155,6 @@ export function DebouncedAutoSave() {
     canSave: false,
     isStreaming: false,
     needsInitialUpload: false,
-    conflictOpen: false,
     domainSnapshots,
     domainPayloads,
     loadRevision: 0,
@@ -170,7 +166,6 @@ export function DebouncedAutoSave() {
       canSave,
       isStreaming,
       needsInitialUpload,
-      conflictOpen: conflictState !== null,
       domainSnapshots,
       domainPayloads,
       loadRevision,
@@ -178,7 +173,6 @@ export function DebouncedAutoSave() {
   }, [
     allSyncedToRevision,
     canSave,
-    conflictState,
     domainPayloads,
     domainSnapshots,
     isStreaming,
@@ -190,7 +184,7 @@ export function DebouncedAutoSave() {
   useEffect(() => {
     setSyncBusyChecker(() => {
       const snap = latestStateRef.current;
-      if (snap.isStreaming || snap.conflictOpen) return true;
+      if (snap.isStreaming) return true;
       if (inFlightRef.current !== null || queuedSaveRef.current !== null) {
         return true;
       }
@@ -270,33 +264,6 @@ export function DebouncedAutoSave() {
               ...(allowKeepalive ? { keepalive: true } : {}),
             });
 
-            if (response.status === 409) {
-              const conflictBody = (await response.json()) as {
-                error?: string;
-                conflictDomains?: WorkspaceDomain[];
-                latestState?: ServerWorkspaceState;
-              };
-              queuedSaveRef.current = null;
-              if (conflictBody.latestState) {
-                reportConflict({
-                  conflictDomains:
-                    conflictBody.conflictDomains ?? current.domains,
-                  message:
-                    conflictBody.error ??
-                    "Newer changes exist on the server. Reload latest or overwrite.",
-                  latestState: conflictBody.latestState,
-                });
-              } else {
-                reportSaveStatus("error", {
-                  error:
-                    conflictBody.error ??
-                    "Save conflict detected. Reload to sync.",
-                });
-              }
-              current = null;
-              continue;
-            }
-
             if (!response.ok) {
               let errText = `Save failed (HTTP ${response.status})`;
               try {
@@ -311,6 +278,8 @@ export function DebouncedAutoSave() {
             }
 
             const result = (await response.json()) as {
+              merged?: boolean;
+              state?: ServerWorkspaceState;
               version?: number;
               domainVersions?: DomainVersions;
               updatedAt?: string;
@@ -385,8 +354,10 @@ export function DebouncedAutoSave() {
             });
             current = null;
 
-            // Pull the other tab's changes for untouched domains automatically
-            if (otherDomainAdvanced) {
+            // Pull the other tab's changes for merged or untouched domains automatically
+            if (result.merged && result.state) {
+              applyServerSnapshot(result.state);
+            } else if (otherDomainAdvanced) {
               void reloadFromServer();
             }
           } catch (error) {
@@ -410,10 +381,10 @@ export function DebouncedAutoSave() {
     },
     [
       applySavedMeta,
+      applyServerSnapshot,
       getClientId,
       markInitialUploadDone,
       reloadFromServer,
-      reportConflict,
       reportSaveStatus,
     ]
   );
@@ -438,7 +409,7 @@ export function DebouncedAutoSave() {
       return;
     }
 
-    if (!canSave || isStreaming || conflictState !== null) return;
+    if (!canSave || isStreaming) return;
 
     const dirtyDomains = getDirtyDomains(
       domainSnapshots,
@@ -470,7 +441,6 @@ export function DebouncedAutoSave() {
   }, [
     allSyncedToRevision,
     canSave,
-    conflictState,
     domainPayloads,
     domainSnapshots,
     isStreaming,
@@ -482,7 +452,7 @@ export function DebouncedAutoSave() {
   useEffect(() => {
     const flushPendingSave = () => {
       const snap = latestStateRef.current;
-      if (!snap.allSyncedToRevision || !snap.canSave || snap.conflictOpen) {
+      if (!snap.allSyncedToRevision || !snap.canSave) {
         return;
       }
       if (baselineRevisionRef.current !== snap.loadRevision) return;
@@ -520,67 +490,5 @@ export function DebouncedAutoSave() {
     };
   }, [startOrQueueSave]);
 
-  const handleLoadLatest = useCallback(() => {
-    if (!conflictState) return;
-    applyServerSnapshot(conflictState.latestState);
-  }, [applyServerSnapshot, conflictState]);
-
-  const handleForceOverwrite = useCallback(() => {
-    if (!conflictState) return;
-    const snap = latestStateRef.current;
-    const domainsToForce =
-      conflictState.conflictDomains.length > 0
-        ? conflictState.conflictDomains
-        : getDirtyDomains(snap.domainSnapshots, lastSavedDomainsRef.current);
-    clearConflict();
-    if (domainsToForce.length === 0) return;
-    startOrQueueSave({
-      domains: domainsToForce,
-      domainSnapshots: snap.domainSnapshots,
-      payloads: snap.domainPayloads,
-      isMigration: false,
-      keepalive: false,
-      force: true,
-    });
-  }, [clearConflict, conflictState, startOrQueueSave]);
-
-  if (!conflictState) {
-    return null;
-  }
-
-  return (
-    <div
-      role="alert"
-      className="fixed bottom-4 left-1/2 z-50 flex w-[min(36rem,calc(100vw-2rem))] -translate-x-1/2 flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/40 bg-surface px-4 py-3 text-xs text-foreground shadow-lg"
-    >
-      <div className="min-w-0 flex-1">
-        <p className="font-semibold text-danger">
-          Save paused to prevent overwrite
-        </p>
-        <p className="mt-0.5 text-muted">
-          Another window updated{" "}
-          <strong className="text-foreground">
-            {conflictState.conflictDomains.join(", ")}
-          </strong>{" "}
-          while you were editing.
-        </p>
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <button
-          type="button"
-          onClick={handleLoadLatest}
-          className="primary rounded-md px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-        >
-          Load latest
-        </button>
-        <button
-          type="button"
-          onClick={handleForceOverwrite}
-          className="secondary rounded-md px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-        >
-          Keep mine
-        </button>
-      </div>
-    </div>
-  );
+  return null;
 }

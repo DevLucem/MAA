@@ -57,17 +57,12 @@ export interface SaveStoreOptions {
   force?: boolean;
 }
 
-export type SaveStoreResult =
-  | {
-      conflict: false;
-      state: ServerWorkspaceState;
-      changedDomains: WorkspaceDomain[];
-    }
-  | {
-      conflict: true;
-      conflictDomains: WorkspaceDomain[];
-      latestState: ServerWorkspaceState;
-    };
+export type SaveStoreResult = {
+  conflict: false;
+  merged: boolean;
+  state: ServerWorkspaceState;
+  changedDomains: WorkspaceDomain[];
+};
 
 type StoreListener = (event: StoreChangeEvent) => void;
 
@@ -295,9 +290,137 @@ async function writeRollingSqliteBackup(
   }
 }
 
+function domainContentEquals(
+  a: ServerWorkspaceState,
+  b: ServerWorkspaceState,
+  domain: WorkspaceDomain
+): boolean {
+  if (domain === "docs") {
+    return (
+      JSON.stringify(a.docs) === JSON.stringify(b.docs) &&
+      JSON.stringify(a.databases) === JSON.stringify(b.databases)
+    );
+  }
+  if (domain === "finance") {
+    return JSON.stringify(a.finance) === JSON.stringify(b.finance);
+  }
+  if (domain === "todos") {
+    return JSON.stringify(a.todos) === JSON.stringify(b.todos);
+  }
+  return JSON.stringify(a.agent) === JSON.stringify(b.agent);
+}
+
 /**
- * Merges dirty domains onto the latest SQLite state with optimistic concurrency protection,
- * writes a rolling `.sqlite` snapshot, commits atomically, and broadcasts via `EventEmitter`.
+ * Merges two entity arrays by `id` when concurrent edits occur on the same domain.
+ * Newer `updatedAt` wins for shared IDs; items present only on the server are preserved
+ * so concurrent creations in another tab are never lost.
+ */
+function mergeByIdAndTimestamp<T extends { id: string; updatedAt?: string }>(
+  serverItems: readonly T[],
+  incomingItems: readonly T[]
+): T[] {
+  const serverById = new Map(serverItems.map((item) => [item.id, item]));
+  const result: T[] = [];
+  const seen = new Set<string>();
+
+  for (const inc of incomingItems) {
+    seen.add(inc.id);
+    const srv = serverById.get(inc.id);
+    if (!srv) {
+      result.push(inc);
+      continue;
+    }
+    const srvTs = srv.updatedAt ?? "";
+    const incTs = inc.updatedAt ?? "";
+    if (srvTs && incTs && srvTs > incTs) {
+      result.push(srv);
+    } else {
+      result.push(inc);
+    }
+  }
+
+  for (const srv of serverItems) {
+    if (!seen.has(srv.id)) {
+      result.push(srv);
+    }
+  }
+
+  return result;
+}
+
+function mergeConcurrentDomain(
+  current: ServerWorkspaceState,
+  incoming: ServerWorkspaceState,
+  domain: WorkspaceDomain
+): Partial<ServerWorkspaceState> {
+  if (domain === "docs") {
+    return {
+      docs: mergeByIdAndTimestamp(current.docs, incoming.docs),
+      databases: mergeByIdAndTimestamp(current.databases, incoming.databases),
+    };
+  }
+  if (domain === "finance") {
+    return {
+      finance: {
+        accounts: mergeByIdAndTimestamp(
+          current.finance.accounts,
+          incoming.finance.accounts
+        ),
+        transactions: mergeByIdAndTimestamp(
+          current.finance.transactions,
+          incoming.finance.transactions
+        ),
+        recurring: mergeByIdAndTimestamp(
+          current.finance.recurring,
+          incoming.finance.recurring
+        ),
+      },
+    };
+  }
+  if (domain === "todos") {
+    const mergedSlots = mergeByIdAndTimestamp(
+      current.todos.slots ?? [],
+      incoming.todos.slots ?? []
+    );
+    const labelMap = new Map(current.todos.labels.map((l) => [l.name, l]));
+    for (const lbl of incoming.todos.labels) {
+      labelMap.set(lbl.name, lbl);
+    }
+    return {
+      todos: {
+        projects: mergeByIdAndTimestamp(
+          current.todos.projects,
+          incoming.todos.projects
+        ),
+        sections: mergeByIdAndTimestamp(
+          current.todos.sections,
+          incoming.todos.sections
+        ),
+        labels: Array.from(labelMap.values()),
+        tasks: mergeByIdAndTimestamp(current.todos.tasks, incoming.todos.tasks),
+        ...(mergedSlots.length > 0 ? { slots: mergedSlots } : {}),
+      },
+    };
+  }
+  // Agent domain
+  const incomingAgents = incoming.agent.agents ?? [];
+  const currentAgents = current.agent.agents ?? [];
+  return {
+    agent: {
+      config: incoming.agent.config,
+      agents: mergeByIdAndTimestamp(currentAgents, incomingAgents),
+      sessions: mergeByIdAndTimestamp(
+        current.agent.sessions,
+        incoming.agent.sessions
+      ),
+    },
+  };
+}
+
+/**
+ * Merges dirty domains onto the latest SQLite state (auto-merging concurrent edits by entity ID
+ * and `updatedAt` instead of blocking with a conflict alert), writes a rolling `.sqlite` snapshot,
+ * commits atomically, and broadcasts via `EventEmitter`.
  */
 export async function saveServerStore(
   rawPayload: unknown,
@@ -307,33 +430,11 @@ export async function saveServerStore(
     rawPayload && typeof rawPayload === "object" && !Array.isArray(rawPayload)
       ? (rawPayload as Record<string, unknown>)
       : {};
-  const domainsToSave = sanitizeDirtyDomains(options.dirtyDomains);
+  const requestedDomains = sanitizeDirtyDomains(options.dirtyDomains);
   const db = await ensureInitializedDb();
 
   return withStoreWriteLock(async () => {
     const current = readWorkspaceFromDb(db) ?? (await readSeedState());
-
-    if (!options.force) {
-      const conflictDomains: WorkspaceDomain[] = [];
-      for (const domain of domainsToSave) {
-        const expected =
-          options.baseDomainVersions?.[domain] ?? options.baseVersion;
-        if (
-          typeof expected === "number" &&
-          Number.isFinite(expected) &&
-          expected !== current.domainVersions[domain]
-        ) {
-          conflictDomains.push(domain);
-        }
-      }
-      if (conflictDomains.length > 0) {
-        return {
-          conflict: true,
-          conflictDomains,
-          latestState: current,
-        };
-      }
-    }
 
     const mergedRaw: Record<string, unknown> = {
       format: current.format,
@@ -345,7 +446,7 @@ export async function saveServerStore(
       agent: current.agent,
     };
 
-    const dirtySet = new Set(domainsToSave);
+    const dirtySet = new Set(requestedDomains);
     if (dirtySet.has("docs")) {
       if ("docs" in payloadObj) mergedRaw.docs = payloadObj.docs;
       if ("databases" in payloadObj) mergedRaw.databases = payloadObj.databases;
@@ -360,12 +461,53 @@ export async function saveServerStore(
       mergedRaw.agent = payloadObj.agent;
     }
 
-    const normalized = normalizeServerWorkspaceState(mergedRaw, {
+    let normalized = normalizeServerWorkspaceState(mergedRaw, {
       preserveHtml: true,
     });
+
+    // Only treat domains whose content actually changed as modified
+    const actuallyChanged: WorkspaceDomain[] = [];
+    let didAutoMerge = false;
+
+    for (const domain of requestedDomains) {
+      if (domainContentEquals(current, normalized, domain)) {
+        continue;
+      }
+
+      const expected =
+        options.baseDomainVersions?.[domain] ?? options.baseVersion;
+      const isConcurrentEdit =
+        !options.force &&
+        typeof expected === "number" &&
+        Number.isFinite(expected) &&
+        expected !== current.domainVersions[domain];
+
+      if (isConcurrentEdit) {
+        const mergedPatch = mergeConcurrentDomain(current, normalized, domain);
+        normalized = normalizeServerWorkspaceState(
+          { ...normalized, ...mergedPatch },
+          { preserveHtml: true }
+        );
+        didAutoMerge = true;
+      }
+
+      if (!domainContentEquals(current, normalized, domain)) {
+        actuallyChanged.push(domain);
+      }
+    }
+
+    if (actuallyChanged.length === 0) {
+      return {
+        conflict: false,
+        merged: didAutoMerge,
+        state: current,
+        changedDomains: [],
+      };
+    }
+
     const nextVersion = current.version + 1;
     const nextDomainVersions: DomainVersions = { ...current.domainVersions };
-    for (const domain of domainsToSave) {
+    for (const domain of actuallyChanged) {
       nextDomainVersions[domain] = nextVersion;
     }
 
@@ -377,21 +519,22 @@ export async function saveServerStore(
     };
 
     await writeRollingSqliteBackup(db);
-    writeWorkspaceToDb(db, nextState, domainsToSave);
+    writeWorkspaceToDb(db, nextState, actuallyChanged);
 
     emitStoreChange({
       version: nextState.version,
       domainVersions: nextState.domainVersions,
       updatedAt: nextState.updatedAt,
-      changedDomains: domainsToSave,
+      changedDomains: actuallyChanged,
       clientId: options.clientId,
       source: "save",
     });
 
     return {
       conflict: false,
+      merged: didAutoMerge,
       state: nextState,
-      changedDomains: domainsToSave,
+      changedDomains: actuallyChanged,
     };
   });
 }

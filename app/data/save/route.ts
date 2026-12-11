@@ -83,32 +83,15 @@ export async function POST(request: Request) {
       force,
     });
 
-    if (result.conflict) {
-      const domainList = result.conflictDomains.join(", ");
-      return Response.json(
-        {
-          ok: false,
-          conflict: true,
-          error: `Newer changes exist on the server (${domainList}). Reload latest changes or overwrite to continue.`,
-          conflictDomains: result.conflictDomains,
-          latestState: result.latestState,
-        },
-        {
-          status: 409,
-          headers: {
-            "Cache-Control": "no-store",
-          },
-        }
-      );
-    }
-
     return Response.json(
       {
         ok: true,
+        merged: result.merged,
         version: result.state.version,
         domainVersions: result.state.domainVersions,
         updatedAt: result.state.updatedAt,
         changedDomains: result.changedDomains,
+        ...(result.merged ? { state: result.state } : {}),
       },
       {
         headers: {
