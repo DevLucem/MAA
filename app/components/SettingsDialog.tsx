@@ -26,16 +26,18 @@ import { useWorkspaceServer } from "../lib/workspace-server-store";
 import { AgentSettingsPanel } from "./AgentSettingsPanel";
 import { BackupsSettingsPanel } from "./BackupsSettingsPanel";
 import { openKeyboardShortcutsDialog } from "./KeyboardShortcutsManager";
+import { SecuritySettingsPanel } from "./SecuritySettingsPanel";
 import { TrashSettingsPanel } from "./TrashSettingsPanel";
 
 const SETTINGS_SECTIONS: ReadonlyArray<{
   id: SettingsSectionId;
   label: string;
-  icon: "bot" | "clock" | "sun" | "trash";
+  icon: "bot" | "clock" | "sun" | "lock" | "trash";
 }> = [
   { id: "agent", label: "Agent", icon: "bot" },
   { id: "backups", label: "Backups", icon: "clock" },
   { id: "personalisation", label: "Personalisation", icon: "sun" },
+  { id: "security", label: "Security", icon: "lock" },
   { id: "trash", label: "Trash", icon: "trash" },
 ] as const;
 
@@ -667,6 +669,12 @@ export function SettingsDialog({
                           description: "Inbox, projects, tasks, and slots",
                           icon: "check-circle" as const,
                         },
+                        {
+                          id: "assets" as const,
+                          label: "Assets",
+                          description: "Asset projects, items, custom data, and acquisitions",
+                          icon: "database" as const,
+                        },
                       ] as const
                     ).map((menu) => {
                       const isVisible = !hiddenMenus.includes(menu.id);
@@ -867,6 +875,8 @@ export function SettingsDialog({
                   </div>
                 </section>
               </>
+            ) : activeSection === "security" ? (
+              <SecuritySettingsPanel onFeedback={(msg) => setFeedback(msg)} />
             ) : (
               <TrashSettingsPanel onFeedback={(msg) => setFeedback(msg)} />
             )}

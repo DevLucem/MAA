@@ -2,6 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type {
+  AssetAcquisition,
+  AssetDataRecord,
+  AssetGrowthPeriod,
+  AssetItem,
+  AssetProject,
+} from "./assets-utils";
+import type {
   DatabasePropertySchema,
   DatabaseView,
   InlineDatabase,
@@ -12,6 +19,7 @@ import {
   WORKSPACE_EXPORT_FORMAT,
   WORKSPACE_EXPORT_SCHEMA_VERSION,
   type WorkspaceAgentExport,
+  type WorkspaceAssetsExport,
   type WorkspaceFinanceExport,
   type WorkspaceTodosExport,
 } from "./docs-transfer";
@@ -19,6 +27,7 @@ import type {
   BlockType,
   Doc,
   DocBlock,
+  TableData,
   TodoEmbedConfig,
   WhiteboardData,
 } from "./docs-utils";
@@ -41,7 +50,10 @@ import {
   type HermesRoutingMode,
   type PendingRunInteraction,
 } from "./hermes-client";
-import { initializeSqliteSchema } from "./sqlite-schema";
+import {
+  ensureSqliteSchemaOnce,
+  initializeSqliteSchema,
+} from "./sqlite-schema";
 import type {
   TodoComment,
   TodoLabel,
@@ -113,7 +125,10 @@ export function getSqliteDb(dbPath: string): DatabaseSync {
     runtime.__maaSqliteDbs = new Map();
   }
   const existing = runtime.__maaSqliteDbs.get(dbPath);
-  if (existing) return existing;
+  if (existing) {
+    ensureSqliteSchemaOnce(existing);
+    return existing;
+  }
 
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const db = new DatabaseSync(dbPath);
@@ -137,12 +152,7 @@ export function closeSqliteDb(dbPath: string): void {
 /** Reads lightweight workspace metadata without hydrating any domain tables. */
 export function readMetaFromDb(db: DatabaseSync): WorkspaceMetaRow | null {
   const row = db
-    .prepare(
-      `SELECT schema_version, version, docs_version, finance_version,
-              todos_version, agent_version, updated_at, max_backups
-       FROM workspace_meta
-       WHERE id = 1`
-    )
+    .prepare(`SELECT * FROM workspace_meta WHERE id = 1`)
     .get() as Record<string, unknown> | undefined;
 
   if (!row) return null;
@@ -154,6 +164,7 @@ export function readMetaFromDb(db: DatabaseSync): WorkspaceMetaRow | null {
       docs: Number(row.docs_version) || 1,
       finance: Number(row.finance_version) || 1,
       todos: Number(row.todos_version) || 1,
+      assets: Number(row.assets_version) || 1,
       agent: Number(row.agent_version) || 1,
     },
     updatedAt: String(row.updated_at),
@@ -299,8 +310,8 @@ function writeDocsDomain(
     `INSERT INTO doc_blocks (
        id, doc_id, parent_block_id, column_index, column_count, position, type,
        content, checked, start_number, indent, color, callout_icon, database_id,
-       linked_doc_id, url, sync_group_id, todo_embed_json, whiteboard_json
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       linked_doc_id, url, sync_group_id, todo_embed_json, whiteboard_json, table_json
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
 
   const writeBlocksRecursive = (
@@ -329,7 +340,8 @@ function writeDocsDomain(
         b.url ?? null,
         b.syncGroupId ?? null,
         b.todoEmbed ? JSON.stringify(b.todoEmbed) : null,
-        b.whiteboard ? JSON.stringify(b.whiteboard) : null
+        b.whiteboard ? JSON.stringify(b.whiteboard) : null,
+        b.table ? JSON.stringify(b.table) : null
       );
 
       if (b.type === "columns" && Array.isArray(b.columns)) {
@@ -372,14 +384,17 @@ function writeFinanceDomain(
   db.exec(`DELETE FROM finance_accounts;`);
 
   const insertAccount = db.prepare(
-    `INSERT INTO finance_accounts (id, name, icon, parent_id, sort_order, created_at, trashed_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO finance_accounts (
+       id, name, icon, description, cover, parent_id, sort_order, created_at, trashed_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
   finance.accounts.forEach((acc, idx) => {
     insertAccount.run(
       acc.id,
       acc.name,
       acc.icon ?? null,
+      acc.description ?? null,
+      acc.cover ?? null,
       acc.parentId ?? null,
       idx,
       acc.createdAt,
@@ -472,8 +487,8 @@ function writeTodosDomain(
 
   const insertProject = db.prepare(
     `INSERT INTO todo_projects (
-       id, name, color, icon, parent_id, favorite, view_layout, sort_order, created_at, trashed_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+       id, name, color, icon, description, cover, parent_id, favorite, view_layout, sort_order, created_at, trashed_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
   for (const proj of todos.projects) {
     insertProject.run(
@@ -481,6 +496,8 @@ function writeTodosDomain(
       proj.name,
       proj.color,
       proj.icon ?? null,
+      proj.description ?? null,
+      proj.cover ?? null,
       proj.parentId ?? null,
       proj.favorite ? 1 : 0,
       proj.viewLayout ?? null,
@@ -690,14 +707,72 @@ function writeAgentDomain(db: DatabaseSync, agent: WorkspaceAgentExport): void {
   });
 }
 
+function writeAssetsDomain(
+  db: DatabaseSync,
+  assetsDomain: WorkspaceAssetsExport
+): void {
+  db.exec(`DELETE FROM assets;`);
+  db.exec(`DELETE FROM asset_projects;`);
+
+  const insertProject = db.prepare(
+    `INSERT INTO asset_projects (
+       id, name, icon, description, cover, parent_id, sort_order, created_at, trashed_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  assetsDomain.projects.forEach((proj, idx) => {
+    insertProject.run(
+      proj.id,
+      proj.name,
+      proj.icon ?? null,
+      proj.description ?? null,
+      proj.cover ?? null,
+      proj.parentId ?? null,
+      idx,
+      proj.createdAt,
+      proj.trashedAt ?? null
+    );
+  });
+
+  const insertAsset = db.prepare(
+    `INSERT INTO assets (
+       id, project_id, name, description, value, growth_rate, growth_period, growth_custom_days,
+       currency, data_json, acquisitions_json, sort_order, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  );
+  assetsDomain.assets.forEach((asset, idx) => {
+    insertAsset.run(
+      asset.id,
+      asset.projectId,
+      asset.name,
+      asset.description,
+      asset.value,
+      asset.growthRate ?? 0,
+      asset.growthPeriod ?? null,
+      asset.growthCustomDays ?? null,
+      asset.currency,
+      JSON.stringify(asset.data ?? {}),
+      JSON.stringify(asset.acquisitions ?? []),
+      idx,
+      asset.createdAt,
+      asset.updatedAt
+    );
+  });
+}
+
 /**
- * Atomically writes the specified domains (or all 4 domains) and updates `workspace_meta`
+ * Atomically writes the specified domains (or all 5 domains) and updates `workspace_meta`
  * inside a single `BEGIN IMMEDIATE ... COMMIT` SQLite transaction.
  */
 export function writeWorkspaceToDb(
   db: DatabaseSync,
   state: ServerWorkspaceState,
-  domains: readonly WorkspaceDomain[] = ["docs", "finance", "todos", "agent"],
+  domains: readonly WorkspaceDomain[] = [
+    "docs",
+    "finance",
+    "todos",
+    "assets",
+    "agent",
+  ],
   maxBackups?: number
 ): void {
   const domainSet = new Set<WorkspaceDomain>(domains);
@@ -714,6 +789,9 @@ export function writeWorkspaceToDb(
     if (domainSet.has("todos")) {
       writeTodosDomain(db, state.todos, nowIso);
     }
+    if (domainSet.has("assets")) {
+      writeAssetsDomain(db, state.assets);
+    }
     if (domainSet.has("agent")) {
       writeAgentDomain(db, state.agent);
     }
@@ -724,14 +802,15 @@ export function writeWorkspaceToDb(
     db.prepare(
       `INSERT INTO workspace_meta (
          id, schema_version, version, docs_version, finance_version,
-         todos_version, agent_version, updated_at, max_backups
-       ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
+         todos_version, assets_version, agent_version, updated_at, max_backups
+       ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          schema_version = excluded.schema_version,
          version = excluded.version,
          docs_version = excluded.docs_version,
          finance_version = excluded.finance_version,
          todos_version = excluded.todos_version,
+         assets_version = excluded.assets_version,
          agent_version = excluded.agent_version,
          updated_at = excluded.updated_at,
          max_backups = excluded.max_backups`
@@ -741,6 +820,7 @@ export function writeWorkspaceToDb(
       state.domainVersions.docs,
       state.domainVersions.finance,
       state.domainVersions.todos,
+      state.domainVersions.assets,
       state.domainVersions.agent,
       state.updatedAt,
       effectiveMaxBackups
@@ -797,7 +877,7 @@ export function readWorkspaceFromDb(db: DatabaseSync): ServerWorkspaceState | nu
       `SELECT id, doc_id, parent_block_id, column_index, column_count, position,
               type, content, checked, start_number, indent, color, callout_icon,
               database_id, linked_doc_id, url, sync_group_id, todo_embed_json,
-              whiteboard_json
+              whiteboard_json, table_json
        FROM doc_blocks
        ORDER BY doc_id, parent_block_id, column_index, position ASC`
     )
@@ -862,6 +942,13 @@ export function readWorkspaceFromDb(db: DatabaseSync): ServerWorkspaceState | nu
       );
       if (parsed) block.whiteboard = parsed;
     }
+    if (row.table_json) {
+      const parsed = parseJsonSafe<TableData | undefined>(
+        row.table_json,
+        undefined
+      );
+      if (parsed) block.table = parsed;
+    }
     if (type === "columns") {
       const colsMap = colBlocksByParent.get(block.id);
       const maxColFromChildren = colsMap
@@ -923,7 +1010,7 @@ export function readWorkspaceFromDb(db: DatabaseSync): ServerWorkspaceState | nu
   const accountTagsMap = readEntityTagsMap(db, "account");
   const accountRows = db
     .prepare(
-      `SELECT id, name, icon, parent_id, created_at, trashed_at
+      `SELECT id, name, icon, description, cover, parent_id, created_at, trashed_at
        FROM finance_accounts
        ORDER BY sort_order ASC`
     )
@@ -937,6 +1024,8 @@ export function readWorkspaceFromDb(db: DatabaseSync): ServerWorkspaceState | nu
       name: String(r.name ?? ""),
       createdAt: String(r.created_at),
       ...(r.icon ? { icon: String(r.icon) } : {}),
+      ...(r.description ? { description: String(r.description) } : {}),
+      ...(r.cover ? { cover: String(r.cover) } : {}),
       ...(r.parent_id ? { parentId: String(r.parent_id) } : {}),
       ...(tags && tags.length > 0 ? { tags } : {}),
       ...(r.trashed_at ? { trashedAt: String(r.trashed_at) } : {}),
@@ -1027,7 +1116,7 @@ export function readWorkspaceFromDb(db: DatabaseSync): ServerWorkspaceState | nu
   const projectTagsMap = readEntityTagsMap(db, "project");
   const projectRows = db
     .prepare(
-      `SELECT id, name, color, icon, parent_id, favorite, view_layout, sort_order,
+      `SELECT id, name, color, icon, description, cover, parent_id, favorite, view_layout, sort_order,
               created_at, trashed_at
        FROM todo_projects
        ORDER BY sort_order ASC, created_at ASC`
@@ -1044,6 +1133,8 @@ export function readWorkspaceFromDb(db: DatabaseSync): ServerWorkspaceState | nu
       order: Number(r.sort_order),
       createdAt: String(r.created_at),
       ...(r.icon ? { icon: String(r.icon) } : {}),
+      ...(r.description ? { description: String(r.description) } : {}),
+      ...(r.cover ? { cover: String(r.cover) } : {}),
       ...(r.parent_id ? { parentId: String(r.parent_id) } : {}),
       ...(Number(r.favorite) === 1 ? { favorite: true } : {}),
       ...(r.view_layout ? { viewLayout: String(r.view_layout) as TodoViewLayout } : {}),
@@ -1340,6 +1431,69 @@ export function readWorkspaceFromDb(db: DatabaseSync): ServerWorkspaceState | nu
     };
   });
 
+  // 4b. Assets
+  const assetProjectRows = db
+    .prepare(
+      `SELECT id, name, icon, description, cover, parent_id, created_at, trashed_at
+       FROM asset_projects
+       ORDER BY sort_order ASC, rowid ASC`
+    )
+    .all() as Array<Record<string, unknown>>;
+
+  const assetProjects: AssetProject[] = assetProjectRows.map((r) => ({
+    id: String(r.id),
+    name: String(r.name ?? ""),
+    ...(r.icon ? { icon: String(r.icon) } : {}),
+    ...(r.description ? { description: String(r.description) } : {}),
+    ...(r.cover ? { cover: String(r.cover) } : {}),
+    ...(r.parent_id ? { parentId: String(r.parent_id) } : {}),
+    createdAt: String(r.created_at),
+    ...(r.trashed_at ? { trashedAt: String(r.trashed_at) } : {}),
+  }));
+
+  const assetRows = db
+    .prepare(
+      `SELECT id, project_id, name, description, value, growth_rate, growth_period,
+              growth_custom_days, currency, data_json, acquisitions_json,
+              created_at, updated_at
+       FROM assets
+       ORDER BY sort_order ASC, rowid ASC`
+    )
+    .all() as Array<Record<string, unknown>>;
+
+  const assetItems: AssetItem[] = assetRows.map((r) => {
+    const rawGrowth = Number(r.growth_rate);
+    const period = r.growth_period
+      ? (String(r.growth_period) as AssetGrowthPeriod)
+      : undefined;
+    const customDays =
+      r.growth_custom_days !== null && r.growth_custom_days !== undefined
+        ? Number(r.growth_custom_days)
+        : undefined;
+    return {
+      id: String(r.id),
+      projectId: String(r.project_id),
+      name: String(r.name ?? ""),
+      description: String(r.description ?? ""),
+      value: Number(r.value) || 0,
+      ...(Number.isFinite(rawGrowth) && rawGrowth !== 0
+        ? { growthRate: rawGrowth }
+        : {}),
+      ...(period ? { growthPeriod: period } : {}),
+      ...(period === "custom" &&
+      customDays !== undefined &&
+      Number.isFinite(customDays) &&
+      customDays >= 1
+        ? { growthCustomDays: customDays }
+        : {}),
+      currency: String(r.currency ?? "USD"),
+      data: parseJsonSafe<AssetDataRecord>(r.data_json, {}),
+      acquisitions: parseJsonSafe<AssetAcquisition[]>(r.acquisitions_json, []),
+      createdAt: String(r.created_at),
+      updatedAt: String(r.updated_at),
+    };
+  });
+
   return {
     format: WORKSPACE_EXPORT_FORMAT,
     schemaVersion: WORKSPACE_EXPORT_SCHEMA_VERSION,
@@ -1359,6 +1513,10 @@ export function readWorkspaceFromDb(db: DatabaseSync): ServerWorkspaceState | nu
       labels,
       tasks,
       ...(slots.length > 0 ? { slots } : {}),
+    },
+    assets: {
+      projects: assetProjects,
+      assets: assetItems,
     },
     agent: {
       config,

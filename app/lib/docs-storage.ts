@@ -15,6 +15,10 @@ import {
 } from "./docs-utils";
 import { sanitizeIconValue } from "./icon-utils";
 import {
+  cloneTableData,
+  normalizeTableData,
+} from "./table-types";
+import {
   clampWhiteboardHeight,
   clampWhiteboardWidth,
   cloneWhiteboardData,
@@ -45,6 +49,7 @@ const VALID_BLOCK_TYPES = new Set<BlockType>([
   "bookmark",
   "todo-embed",
   "whiteboard",
+  "table",
 ]);
 
 const VALID_TODO_EMBED_RANGES = new Set<TodoEmbedRange>([
@@ -339,6 +344,9 @@ export function normalizeBlock(
   }
   if (type === "whiteboard") {
     normalized.whiteboard = normalizeWhiteboard(b.whiteboard);
+  }
+  if (type === "table") {
+    normalized.table = normalizeTableData(b.table);
   }
   if (type === "columns" && Array.isArray(b.columns)) {
     normalized.columns = b.columns.map((col) =>
@@ -1015,6 +1023,7 @@ export function duplicateBlocksWithFreshIds(blocks: DocBlock[]): DocBlock[] {
       ...(block.whiteboard
         ? { whiteboard: cloneWhiteboardData(block.whiteboard) }
         : {}),
+      ...(block.table ? { table: cloneTableData(block.table) } : {}),
     };
     delete nextBlock.syncGroupId;
     if (block.columns) {

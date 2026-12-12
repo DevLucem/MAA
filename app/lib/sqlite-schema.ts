@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS workspace_meta (
   docs_version INTEGER NOT NULL DEFAULT 1,
   finance_version INTEGER NOT NULL DEFAULT 1,
   todos_version INTEGER NOT NULL DEFAULT 1,
+  assets_version INTEGER NOT NULL DEFAULT 1,
   agent_version INTEGER NOT NULL DEFAULT 1,
   updated_at TEXT NOT NULL,
   max_backups INTEGER NOT NULL DEFAULT 100
@@ -100,7 +101,8 @@ CREATE TABLE IF NOT EXISTS doc_blocks (
   url TEXT,
   sync_group_id TEXT,
   todo_embed_json TEXT,
-  whiteboard_json TEXT
+  whiteboard_json TEXT,
+  table_json TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_docs_parent ON docs(parent_id);
@@ -117,6 +119,8 @@ CREATE TABLE IF NOT EXISTS finance_accounts (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL DEFAULT '',
   icon TEXT,
+  description TEXT,
+  cover TEXT,
   parent_id TEXT REFERENCES finance_accounts(id) ON DELETE SET NULL DEFERRABLE INITIALLY DEFERRED,
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
@@ -173,6 +177,8 @@ CREATE TABLE IF NOT EXISTS todo_projects (
   name TEXT NOT NULL DEFAULT '',
   color TEXT NOT NULL DEFAULT 'blue',
   icon TEXT,
+  description TEXT,
+  cover TEXT,
   parent_id TEXT REFERENCES todo_projects(id) ON DELETE SET NULL DEFERRABLE INITIALLY DEFERRED,
   favorite INTEGER NOT NULL DEFAULT 0,
   view_layout TEXT CHECK (view_layout IN ('list', 'board')),
@@ -244,6 +250,41 @@ CREATE TABLE IF NOT EXISTS todo_slot_tasks (
 
 CREATE INDEX IF NOT EXISTS idx_tasks_project_section ON todo_tasks(project_id, section_id, completed, sort_order);
 CREATE INDEX IF NOT EXISTS idx_tasks_due ON todo_tasks(due_date, completed);
+
+-- ============================================================================
+-- Assets Domain
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS asset_projects (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL DEFAULT '',
+  icon TEXT,
+  description TEXT,
+  cover TEXT,
+  parent_id TEXT REFERENCES asset_projects(id) ON DELETE SET NULL DEFERRABLE INITIALLY DEFERRED,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  trashed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS assets (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES asset_projects(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+  name TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  value REAL NOT NULL DEFAULT 0,
+  growth_rate REAL NOT NULL DEFAULT 0,
+  growth_period TEXT,
+  growth_custom_days INTEGER,
+  currency TEXT NOT NULL DEFAULT 'USD',
+  data_json TEXT NOT NULL DEFAULT '{}',
+  acquisitions_json TEXT NOT NULL DEFAULT '[]',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_assets_project ON assets(project_id, sort_order);
 
 -- ============================================================================
 -- Agent Domain
@@ -343,7 +384,53 @@ END;
 CREATE TRIGGER IF NOT EXISTS trg_tasks_del_tags AFTER DELETE ON todo_tasks BEGIN
   DELETE FROM entity_tags WHERE entity_type = 'task' AND entity_id = OLD.id;
 END;
+
+-- ============================================================================
+-- Authentication & Sessions
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS auth_config (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  password_hash TEXT,
+  signing_secret TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS auth_sessions (
+  id TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL,
+  user_agent TEXT,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires
+  ON auth_sessions(expires_at);
 `;
+
+function ensureColumn(
+  db: DatabaseSync,
+  table: string,
+  column: string,
+  definition: string
+): void {
+  const columns = db
+    .prepare(`PRAGMA table_info(${table})`)
+    .all() as Array<{ name?: string }>;
+  if (!columns.some((col) => col.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
+  }
+}
+
+const initializedDbs = new WeakSet<DatabaseSync>();
+
+/** Runs `initializeSqliteSchema` at most once per `DatabaseSync` instance per module load (HMR-safe). */
+export function ensureSqliteSchemaOnce(db: DatabaseSync): void {
+  if (initializedDbs.has(db)) return;
+  initializeSqliteSchema(db);
+  initializedDbs.add(db);
+}
 
 /** Configures SQLite pragmas and ensures all tables, indexes, and triggers exist. */
 export function initializeSqliteSchema(db: DatabaseSync): void {
@@ -352,4 +439,19 @@ export function initializeSqliteSchema(db: DatabaseSync): void {
   db.exec("PRAGMA foreign_keys = ON;");
   db.exec("PRAGMA busy_timeout = 5000;");
   db.exec(SQLITE_SCHEMA_SQL);
+  ensureColumn(db, "finance_accounts", "description", "TEXT");
+  ensureColumn(db, "finance_accounts", "cover", "TEXT");
+  ensureColumn(db, "todo_projects", "description", "TEXT");
+  ensureColumn(db, "todo_projects", "cover", "TEXT");
+  ensureColumn(db, "doc_blocks", "table_json", "TEXT");
+  ensureColumn(db, "assets", "growth_rate", "REAL NOT NULL DEFAULT 0");
+  ensureColumn(db, "assets", "growth_period", "TEXT");
+  ensureColumn(db, "assets", "growth_custom_days", "INTEGER");
+  ensureColumn(
+    db,
+    "workspace_meta",
+    "assets_version",
+    "INTEGER NOT NULL DEFAULT 1"
+  );
+  initializedDbs.add(db);
 }

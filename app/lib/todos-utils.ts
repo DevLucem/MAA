@@ -8,7 +8,7 @@ import {
   parsePlainDate,
   plainDateToEpochDay,
 } from "./database-types";
-import { createId } from "./docs-utils";
+import { createId, resolveCoverBackground } from "./docs-utils";
 import { extractEntityId, formatSlugId } from "./entity-urls";
 import { sanitizeIconValue } from "./icon-utils";
 
@@ -36,6 +36,8 @@ export interface TodoProject {
   name: string;
   color: NotionColor;
   icon?: string;
+  description?: string;
+  cover?: string;
   parentId?: string;
   favorite?: boolean;
   viewLayout?: TodoViewLayout;
@@ -1927,6 +1929,12 @@ export function normalizeProject(raw: unknown): TodoProject | null {
   const sanitizedIcon = sanitizeIconValue(obj.icon);
   if (sanitizedIcon) {
     project.icon = sanitizedIcon;
+  }
+  if (typeof obj.description === "string" && obj.description.trim()) {
+    project.description = obj.description;
+  }
+  if (typeof obj.cover === "string" && resolveCoverBackground(obj.cover)) {
+    project.cover = obj.cover.trim();
   }
   if (typeof obj.parentId === "string" && obj.parentId.trim()) {
     project.parentId = obj.parentId.trim();

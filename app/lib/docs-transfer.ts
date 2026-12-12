@@ -1,3 +1,7 @@
+import {
+  type AssetItem,
+  type AssetProject,
+} from "./assets-utils";
 import type { DatabasePropertySchema, InlineDatabase } from "./database-types";
 import { normalizeDatabase, normalizeDoc } from "./docs-storage";
 import {
@@ -62,6 +66,11 @@ export interface WorkspaceTodosExport {
   completionLog?: TodoCompletionLog[];
 }
 
+export interface WorkspaceAssetsExport {
+  projects: AssetProject[];
+  assets: AssetItem[];
+}
+
 export interface WorkspaceAgentExport {
   config: HermesAgentConfig;
   agents?: HermesAgentProfile[];
@@ -73,6 +82,7 @@ export interface WorkspaceExportInput {
   databases: InlineDatabase[];
   finance?: WorkspaceFinanceExport;
   todos?: WorkspaceTodosExport;
+  assets?: WorkspaceAssetsExport;
   agent?: WorkspaceAgentExport;
   theme?: ThemePreference;
 }
@@ -85,6 +95,7 @@ export interface WorkspaceExportBundle {
   databases: InlineDatabase[];
   finance?: WorkspaceFinanceExport;
   todos?: WorkspaceTodosExport;
+  assets?: WorkspaceAssetsExport;
   agent?: WorkspaceAgentExport;
   theme?: ThemePreference;
 }

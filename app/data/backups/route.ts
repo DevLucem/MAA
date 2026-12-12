@@ -1,4 +1,5 @@
 import { connection } from "next/server";
+import { requireAuth, unauthorizedResponse } from "@/app/lib/auth-server";
 import {
   createManualServerBackup,
   deleteServerBackup,
@@ -14,6 +15,7 @@ const NO_STORE_HEADERS = { "Cache-Control": "no-store" };
 
 export async function GET(request: Request) {
   await connection();
+  if (!(await requireAuth(request))) return unauthorizedResponse();
   const url = new URL(request.url);
   const downloadId = url.searchParams.get("download");
 
@@ -63,6 +65,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (!(await requireAuth(request))) return unauthorizedResponse();
   let body: unknown;
   try {
     body = await request.json();
@@ -159,6 +162,7 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  if (!(await requireAuth(request))) return unauthorizedResponse();
   const url = new URL(request.url);
   let id = url.searchParams.get("id") ?? "";
 

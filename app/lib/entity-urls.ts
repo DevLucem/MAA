@@ -121,6 +121,25 @@ export function extractTodoProjectIdFromPathname(
   return id || null;
 }
 
+export function extractAssetProjectIdFromPathname(
+  pathname?: string | null
+): string | null {
+  if (!pathname || !pathname.startsWith("/assets/")) return null;
+  const segment = pathname.slice("/assets/".length).split("/")[0] ?? "";
+  const id = extractEntityId(segment);
+  return id || null;
+}
+
+export function extractAssetIdFromPathname(
+  pathname?: string | null
+): string | null {
+  if (!pathname || !pathname.startsWith("/assets/")) return null;
+  const parts = pathname.slice("/assets/".length).split("/").filter(Boolean);
+  if (parts.length < 2) return null;
+  const id = extractEntityId(parts[1] ?? "");
+  return id || null;
+}
+
 /** Compares two pathnames by logical target entity so title slug updates don't break active route matching. */
 export function isSameLogicalPathname(
   a?: string | null,
@@ -144,6 +163,16 @@ export function isSameLogicalPathname(
   const projA = extractTodoProjectIdFromPathname(a);
   const projB = extractTodoProjectIdFromPathname(b);
   if (projA || projB) return projA !== null && projA === projB;
+
+  const assetA = extractAssetIdFromPathname(a);
+  const assetB = extractAssetIdFromPathname(b);
+  if (assetA || assetB) return assetA !== null && assetA === assetB;
+
+  const assetProjA = extractAssetProjectIdFromPathname(a);
+  const assetProjB = extractAssetProjectIdFromPathname(b);
+  if (assetProjA || assetProjB) {
+    return assetProjA !== null && assetProjA === assetProjB;
+  }
 
   return false;
 }
@@ -187,6 +216,31 @@ export function buildFinanceAccountHref(
       ? tx.trim()
       : formatSlugId(tx.name, tx.id, "transaction");
   return txSlugId ? `${base}?tx=${encodeURIComponent(txSlugId)}` : base;
+}
+
+/** Builds `/assets/<project-slug>-<id>`. */
+export function buildAssetProjectHref(project: {
+  id: string;
+  name?: string | null;
+}): string {
+  const seg = encodeURIComponent(
+    formatSlugId(project.name, project.id, "untitled-project")
+  );
+  return `/assets/${seg}`;
+}
+
+/** Builds `/assets/<project-slug>-<projectId>/<asset-slug>-<assetId>`. */
+export function buildAssetDetailHref(
+  project: { id: string; name?: string | null },
+  asset: { id: string; name?: string | null }
+): string {
+  const projSeg = encodeURIComponent(
+    formatSlugId(project.name, project.id, "untitled-project")
+  );
+  const assetSeg = encodeURIComponent(
+    formatSlugId(asset.name, asset.id, "untitled-asset")
+  );
+  return `/assets/${projSeg}/${assetSeg}`;
 }
 
 /** Builds `/todos/project/<project-slug>-<id>` with optional `section` and `task` query params. */

@@ -33,6 +33,7 @@ import {
   type WhiteboardData,
 } from "../lib/docs-utils";
 import { useSidePeek } from "../lib/side-peek-store";
+import { createDefaultTableData, type TableData } from "../lib/table-types";
 import { createDefaultWhiteboardData } from "../lib/whiteboard-types";
 import {
   findBlockInTree,
@@ -452,7 +453,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
       const target = event.target as HTMLElement | null;
       if (
         target?.closest(
-          'button, input, textarea, select, a, [draggable="true"], [role="menu"], [role="dialog"], [data-whiteboard-surface="true"]'
+          'button, input, textarea, select, a, [draggable="true"], [role="menu"], [role="dialog"], [data-whiteboard-surface="true"], [data-table-block="true"]'
         )
       ) {
         return;
@@ -856,6 +857,18 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
     [doc, updateDoc]
   );
 
+  const handleUpdateTable = useCallback(
+    (blockId: string, table: TableData) => {
+      if (!doc) return;
+      updateDoc(doc.id, {
+        blocks: mapBlocksTree(doc.blocks, (b) =>
+          b.id === blockId ? { ...b, table } : b
+        ),
+      });
+    },
+    [doc, updateDoc]
+  );
+
   const handleIndentBlock = useCallback(
     (blockId: string, delta: 1 | -1) => {
       if (!doc) return;
@@ -1061,6 +1074,24 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
                 type: "whiteboard",
                 content: "",
                 whiteboard: createDefaultWhiteboardData(),
+                ...(b.syncGroupId ? { syncGroupId: b.syncGroupId } : {}),
+              }
+            : b
+        );
+        updateDoc(doc.id, { blocks: updatedBlocks });
+        setSlashState(null);
+        setBlockMenu(null);
+        return;
+      }
+
+      if (type === "table") {
+        const updatedBlocks = mapBlocksTree(doc.blocks, (b) =>
+          b.id === blockId
+            ? {
+                id: b.id,
+                type: "table",
+                content: "",
+                table: createDefaultTableData(),
                 ...(b.syncGroupId ? { syncGroupId: b.syncGroupId } : {}),
               }
             : b
@@ -1823,7 +1854,8 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
       (block.type === "whiteboard" &&
         (Boolean(block.whiteboard?.fullWidth) ||
           (block.whiteboard?.width !== undefined &&
-            block.whiteboard.width > 896)));
+            block.whiteboard.width > 896))) ||
+      (block.type === "table" && Boolean(block.table?.fullWidth));
     const syncOccurrenceCount = block.syncGroupId
       ? findSyncGroupOccurrences(docs, block.syncGroupId).length
       : 0;
@@ -1849,6 +1881,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
         onUpdateBookmark={handleUpdateBookmark}
         onUpdateTodoEmbed={handleUpdateTodoEmbed}
         onUpdateWhiteboard={handleUpdateWhiteboard}
+        onUpdateTable={handleUpdateTable}
         onConvertBlock={(targetId, type, content, startNumber) =>
           handleExecuteSlashOrConvert(
             targetId,
@@ -2166,6 +2199,7 @@ export function DocEditor({ docId }: { docId?: string } = {}) {
                     b.type !== "database" &&
                     b.type !== "todo-embed" &&
                     b.type !== "whiteboard" &&
+                    b.type !== "table" &&
                     b.type !== "columns"
                 );
                 if (firstEditable) {

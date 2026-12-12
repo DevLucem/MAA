@@ -79,6 +79,8 @@ export interface CreateProjectInput {
   name: string;
   color?: NotionColor;
   icon?: string;
+  description?: string;
+  cover?: string;
   parentId?: string;
   favorite?: boolean;
   viewLayout?: TodoViewLayout;
@@ -91,6 +93,8 @@ export type ProjectPatch = Partial<
     | "name"
     | "color"
     | "icon"
+    | "description"
+    | "cover"
     | "parentId"
     | "favorite"
     | "viewLayout"
@@ -192,10 +196,12 @@ interface TodosContextValue {
     target: {
       projectId?: string | null;
       sectionId?: string | null;
+      parentId?: string | null;
       beforeTaskId?: string | null;
       afterTaskId?: string | null;
     }
   ) => void;
+  nestTaskAsSubtask: (taskId: string, parentTaskId: string) => boolean;
   addComment: (taskId: string, text: string) => TodoComment | null;
   deleteComment: (taskId: string, commentId: string) => void;
   createSlot: (input: CreateSlotInput) => TodoSlot;
@@ -440,6 +446,8 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
         order: maxOrder + 1,
         createdAt: new Date().toISOString(),
         ...(input.icon ? { icon: input.icon } : {}),
+        ...(input.description?.trim() ? { description: input.description } : {}),
+        ...(input.cover ? { cover: input.cover } : {}),
         ...(parent ? { parentId: parent.id } : {}),
         ...(input.favorite ? { favorite: true } : {}),
         ...(input.viewLayout ? { viewLayout: input.viewLayout } : {}),
@@ -461,6 +469,14 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
         if ("icon" in patch) {
           if (patch.icon) updated.icon = patch.icon;
           else delete updated.icon;
+        }
+        if ("description" in patch) {
+          if (patch.description) updated.description = patch.description;
+          else delete updated.description;
+        }
+        if ("cover" in patch) {
+          if (patch.cover) updated.cover = patch.cover;
+          else delete updated.cover;
         }
         if ("parentId" in patch) {
           if (patch.parentId && patch.parentId !== id) {
@@ -1279,6 +1295,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       target: {
         projectId?: string | null;
         sectionId?: string | null;
+        parentId?: string | null;
         beforeTaskId?: string | null;
         afterTaskId?: string | null;
       }
@@ -1304,11 +1321,18 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
           ? collectTaskSubtree(prev, taskId)
           : new Set([taskId]);
 
+        const nextParentId =
+          target.parentId !== undefined
+            ? (target.parentId ?? undefined)
+            : moving.parentId;
+
         const updatedMoving: TodoTask = {
           ...moving,
           projectId: nextProjectId,
           updatedAt: nowIso,
         };
+        if (nextParentId) updatedMoving.parentId = nextParentId;
+        else delete updatedMoving.parentId;
         if (nextSectionId) updatedMoving.sectionId = nextSectionId;
         else delete updatedMoving.sectionId;
 
@@ -1318,7 +1342,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
             (t) =>
               t.id !== taskId &&
               !t.completed &&
-              (t.parentId ?? null) === (moving.parentId ?? null) &&
+              (t.parentId ?? null) === (nextParentId ?? null) &&
               t.projectId === nextProjectId &&
               (t.sectionId ?? undefined) === nextSectionId
           )
@@ -1365,6 +1389,63 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       });
     },
     []
+  );
+
+  const nestTaskAsSubtask = useCallback(
+    (taskId: string, parentTaskId: string): boolean => {
+      if (!taskId || !parentTaskId || taskId === parentTaskId) return false;
+      const source = allTasks.find((t) => t.id === taskId);
+      const targetParent = allTasks.find((t) => t.id === parentTaskId);
+      if (!source || !targetParent) return false;
+
+      // Prevent cycles: targetParent cannot be taskId or a descendant of taskId.
+      const byId = new Map(allTasks.map((t) => [t.id, t]));
+      const seen = new Set<string>();
+      let curr: TodoTask | undefined = targetParent;
+      while (curr) {
+        if (curr.id === taskId) return false;
+        if (seen.has(curr.id)) break;
+        seen.add(curr.id);
+        curr = curr.parentId ? byId.get(curr.parentId) : undefined;
+      }
+
+      const nowIso = new Date().toISOString();
+      const targetProjectId = targetParent.projectId;
+      const projectChanged = source.projectId !== targetProjectId;
+      const subtreeIds = collectTaskSubtree(allTasks, taskId);
+
+      setAllTasks((prev) => {
+        const siblingMaxOrder = prev
+          .filter((t) => t.parentId === parentTaskId && t.id !== taskId)
+          .reduce((max, t) => Math.max(max, t.order), -1);
+
+        return prev.map((t) => {
+          if (t.id === taskId) {
+            const next: TodoTask = {
+              ...t,
+              parentId: parentTaskId,
+              projectId: targetProjectId,
+              order: siblingMaxOrder + 1,
+              updatedAt: nowIso,
+            };
+            delete next.sectionId;
+            return next;
+          }
+          if (projectChanged && subtreeIds.has(t.id)) {
+            const sub: TodoTask = {
+              ...t,
+              projectId: targetProjectId,
+              updatedAt: nowIso,
+            };
+            delete sub.sectionId;
+            return sub;
+          }
+          return t;
+        });
+      });
+      return true;
+    },
+    [allTasks]
   );
 
   const addComment = useCallback(
@@ -1662,6 +1743,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       toggleTaskComplete,
       rescheduleTasks,
       moveTask,
+      nestTaskAsSubtask,
       addComment,
       deleteComment,
       createSlot,
@@ -1724,6 +1806,7 @@ export function TodosProvider({ children }: { children: React.ReactNode }) {
       toggleTaskComplete,
       rescheduleTasks,
       moveTask,
+      nestTaskAsSubtask,
       addComment,
       deleteComment,
       createSlot,

@@ -171,6 +171,13 @@ export const SLASH_COMMANDS: SlashCommandOption[] = [
     type: "todo-embed",
   },
   {
+    id: "table",
+    label: "Table",
+    hint: "Simple grid with custom borders & colors",
+    keywords: "table grid cells rows columns spreadsheet",
+    type: "table",
+  },
+  {
     id: "whiteboard",
     label: "Whiteboard",
     hint: "Draw, shapes, text & arrows (wb)",

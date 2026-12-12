@@ -25,6 +25,7 @@ const BLOCK_TYPE_LABELS: Record<BlockType, string> = {
   bookmark: "Bookmark",
   "todo-embed": "Tasks embed",
   whiteboard: "Whiteboard",
+  table: "Table",
 };
 
 interface LinkBlockDialogProps {

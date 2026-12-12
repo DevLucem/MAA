@@ -16,6 +16,7 @@ import {
   useState,
 } from "react";
 import { Icon } from "../../assets/icons";
+import { resolveCoverBackground } from "../../lib/docs-utils";
 import {
   buildTodoProjectSlugHref,
   extractEntityId,
@@ -35,9 +36,17 @@ import {
 import { useTodayIsoDate } from "../../lib/use-client-date";
 import { useCanonicalUrl } from "../../lib/use-canonical-url";
 import { useDismissible } from "../../lib/use-dismissible";
+import {
+  ADD_DESCRIPTION_EVENT,
+  type EntityHeaderActionDetail,
+  OPEN_COVER_PICKER_EVENT,
+  useEntityDescriptionVisible,
+} from "../../lib/ui-prefs";
 import { extractTags, trailingTagFragment } from "../../lib/finance-utils";
 import { EntityTagsBar } from "../EntityTagsBar";
+import { RichDescriptionEditor } from "../RichDescriptionEditor";
 import { InlineLinkChips } from "../RichLinkText";
+import { CoverPickerPopover, PageCoverBanner } from "../editor/PageCoverHeader";
 import { IconPickerPopover } from "../IconPickerPopover";
 import { ItemIcon } from "../ItemIcon";
 import { TodoSectionsPanel, useCopyLinkFeedback } from "./TodoSectionsPanel";
@@ -60,6 +69,7 @@ export function TodosProjectView() {
     : null;
   const todayIso = useTodayIsoDate() ?? "";
   const titleInputId = useId();
+  const descInputId = useId();
 
   const {
     hydrated,
@@ -91,18 +101,64 @@ export function TodosProjectView() {
 
   const [showCompleted, setShowCompleted] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [coverPickerOpen, setCoverPickerOpen] = useState(false);
   const [nameFocused, setNameFocused] = useState(false);
 
   const appearanceRef = useRef<HTMLDivElement>(null);
+  const coverPickerRef = useRef<HTMLDivElement>(null);
+  const changeCoverBtnRef = useRef<HTMLButtonElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
+  const descWrapRef = useRef<HTMLDivElement>(null);
   const sectionRefs = useRef<Map<string, HTMLElement>>(new Map());
   const lastScrolledFocusRef = useRef<string | null>(null);
   const { copiedFeedback, copyStatusMessage, copyLink } =
     useCopyLinkFeedback();
 
+  const hasDescription = Boolean(project?.description?.trim());
+  const showDescription = useEntityDescriptionVisible(
+    "project",
+    projectId,
+    hasDescription
+  );
+
   useDismissible(appearanceOpen, [appearanceRef], () =>
     setAppearanceOpen(false)
   );
+  useDismissible(
+    coverPickerOpen,
+    [coverPickerRef, changeCoverBtnRef],
+    (reason) => {
+      setCoverPickerOpen(false);
+      if (reason === "escape" && project?.cover) {
+        changeCoverBtnRef.current?.focus();
+      }
+    }
+  );
+
+  useEffect(() => {
+    const handleOpenCover = (event: Event) => {
+      const detail = (event as CustomEvent<EntityHeaderActionDetail>).detail;
+      if (detail?.entityType === "project" && detail.entityId === projectId) {
+        setCoverPickerOpen(true);
+      }
+    };
+    const handleAddDescription = (event: Event) => {
+      const detail = (event as CustomEvent<EntityHeaderActionDetail>).detail;
+      if (detail?.entityType === "project" && detail.entityId === projectId) {
+        requestAnimationFrame(() => {
+          descWrapRef.current
+            ?.querySelector<HTMLElement>('[contenteditable="true"]')
+            ?.focus();
+        });
+      }
+    };
+    window.addEventListener(OPEN_COVER_PICKER_EVENT, handleOpenCover);
+    window.addEventListener(ADD_DESCRIPTION_EVENT, handleAddDescription);
+    return () => {
+      window.removeEventListener(OPEN_COVER_PICKER_EVENT, handleOpenCover);
+      window.removeEventListener(ADD_DESCRIPTION_EVENT, handleAddDescription);
+    };
+  }, [projectId]);
 
   const setSectionRef = useCallback((id: string, el: HTMLElement | null) => {
     if (el) sectionRefs.current.set(id, el);
@@ -217,16 +273,46 @@ export function TodosProjectView() {
 
   const layout: TodoViewLayout = project.viewLayout ?? "list";
   const canManualReorder = false;
+  const coverBg = resolveCoverBackground(project.cover);
 
   return (
-    <div
-      className={`mx-auto space-y-6 px-4 py-6 sm:px-8 lg:px-12 ${
-        layout === "board" ? "max-w-6xl" : "max-w-3xl"
-      }`}
-    >
-      {/* Project Header */}
-      <header className="space-y-3 border-b border-border pb-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="min-h-full">
+      {coverBg && (
+        <PageCoverBanner
+          coverBg={coverBg}
+          containerClassName={
+            layout === "board"
+              ? "max-w-6xl px-4 sm:px-8 lg:px-12"
+              : "max-w-3xl px-4 sm:px-8 lg:px-12"
+          }
+          changeBtnRef={changeCoverBtnRef}
+          onTogglePicker={() => setCoverPickerOpen((prev) => !prev)}
+          onRemove={() => {
+            updateProject(project.id, { cover: undefined });
+            setCoverPickerOpen(false);
+          }}
+        />
+      )}
+
+      <div
+        className={`mx-auto space-y-6 px-4 py-6 sm:px-8 lg:px-12 ${
+          layout === "board" ? "max-w-6xl" : "max-w-3xl"
+        }`}
+      >
+        {/* Project Header */}
+        <header className="relative space-y-3 border-b border-border pb-4">
+          {coverPickerOpen && (
+            <CoverPickerPopover
+              coverPickerRef={coverPickerRef}
+              currentCover={project.cover}
+              onSelectCover={(cover) => {
+                updateProject(project.id, { cover });
+                setCoverPickerOpen(false);
+              }}
+            />
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <div ref={appearanceRef} className="relative">
               <button
@@ -436,6 +522,27 @@ export function TodosProjectView() {
           className="ps-1"
         />
 
+        {showDescription && (
+          <div ref={descWrapRef}>
+            <RichDescriptionEditor
+              key={`${project.id}-desc`}
+              id={descInputId}
+              ariaLabel="Project description"
+              value={project.description ?? ""}
+              onChange={(next) =>
+                updateProject(project.id, { description: next })
+              }
+              onCommit={(next) =>
+                updateProject(project.id, {
+                  description: next.trim() ? next : undefined,
+                })
+              }
+              placeholder="Add a description…"
+              className="min-h-7 w-full rounded-md bg-transparent px-1 py-0.5 text-sm text-muted focus-within:outline-2 focus-within:outline-primary"
+            />
+          </div>
+        )}
+
         {/* Sub-projects navigation pills */}
         {childProjects.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 ps-1">
@@ -506,6 +613,7 @@ export function TodosProjectView() {
           </div>
         </section>
       )}
+      </div>
     </div>
   );
 }

@@ -26,7 +26,11 @@ import {
   type TodoViewLayout,
 } from "../../lib/todos-utils";
 import { InlineAddTaskTrigger } from "./TodoSharedBlocks";
-import { TodoTaskRow } from "./TodoTaskRow";
+import {
+  getActiveDraggedTaskId,
+  TODO_TASK_DRAG_MIME,
+  TodoTaskRow,
+} from "./TodoTaskRow";
 
 function legacyCopyText(text: string): boolean {
   const field = Object.assign(document.createElement("textarea"), {
@@ -222,14 +226,18 @@ export function TodoSectionsPanel({
           task={task}
           todayIso={todayIso}
           subtasks={subtasksByParent.get(task.id) ?? []}
-          draggable={canManualReorder}
+          draggable
           onDragStart={(e) => {
             e.dataTransfer.setData("text/plain", task.id);
             e.dataTransfer.effectAllowed = "move";
             setDraggedTaskId(task.id);
           }}
           onDragOver={(e) => {
-            if (draggedTaskId) {
+            if (
+              draggedTaskId ||
+              getActiveDraggedTaskId() ||
+              e.dataTransfer.types.includes(TODO_TASK_DRAG_MIME)
+            ) {
               e.preventDefault();
               e.stopPropagation();
             }
@@ -238,13 +246,17 @@ export function TodoSectionsPanel({
             e.preventDefault();
             e.stopPropagation();
             const sourceId =
-              e.dataTransfer.getData("text/plain") || draggedTaskId;
+              e.dataTransfer.getData(TODO_TASK_DRAG_MIME) ||
+              e.dataTransfer.getData("text/plain") ||
+              draggedTaskId ||
+              getActiveDraggedTaskId();
             setDraggedTaskId(null);
             setHoverSectionDrop(null);
             if (sourceId && sourceId !== task.id) {
               moveTask(sourceId, {
                 projectId,
                 sectionId: targetSectionId,
+                parentId: null,
                 beforeTaskId: task.id,
               });
             }
@@ -329,7 +341,13 @@ export function TodoSectionsPanel({
               }
               aria-label={col.name}
               onDragOver={(e) => {
-                if (!draggedTaskId) return;
+                if (
+                  !draggedTaskId &&
+                  !getActiveDraggedTaskId() &&
+                  !e.dataTransfer.types.includes(TODO_TASK_DRAG_MIME)
+                ) {
+                  return;
+                }
                 e.preventDefault();
                 setHoverSectionDrop(col.id);
               }}
@@ -340,13 +358,18 @@ export function TodoSectionsPanel({
               }}
               onDrop={(e) => {
                 e.preventDefault();
-                const id = e.dataTransfer.getData("text/plain") || draggedTaskId;
+                const id =
+                  e.dataTransfer.getData(TODO_TASK_DRAG_MIME) ||
+                  e.dataTransfer.getData("text/plain") ||
+                  draggedTaskId ||
+                  getActiveDraggedTaskId();
                 setDraggedTaskId(null);
                 setHoverSectionDrop(null);
                 if (id) {
                   moveTask(id, {
                     projectId,
                     sectionId: col.sectionId,
+                    parentId: null,
                   });
                 }
               }}
@@ -471,19 +494,29 @@ export function TodoSectionsPanel({
                       setDraggedTaskId(task.id);
                     }}
                     onDragOver={(e) => {
-                      if (draggedTaskId) e.preventDefault();
+                      if (
+                        draggedTaskId ||
+                        getActiveDraggedTaskId() ||
+                        e.dataTransfer.types.includes(TODO_TASK_DRAG_MIME)
+                      ) {
+                        e.preventDefault();
+                      }
                     }}
                     onDrop={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
                       const sourceId =
-                        e.dataTransfer.getData("text/plain") || draggedTaskId;
+                        e.dataTransfer.getData(TODO_TASK_DRAG_MIME) ||
+                        e.dataTransfer.getData("text/plain") ||
+                        draggedTaskId ||
+                        getActiveDraggedTaskId();
                       setDraggedTaskId(null);
                       setHoverSectionDrop(null);
                       if (sourceId && sourceId !== task.id) {
                         moveTask(sourceId, {
                           projectId,
                           sectionId: col.sectionId,
+                          parentId: null,
                           beforeTaskId: task.id,
                         });
                       }
@@ -596,7 +629,13 @@ export function TodoSectionsPanel({
         ref={(el) => setSectionRef(sec.id, el)}
         aria-label={sec.name}
         onDragOver={(e) => {
-          if (!draggedTaskId) return;
+          if (
+            !draggedTaskId &&
+            !getActiveDraggedTaskId() &&
+            !e.dataTransfer.types.includes(TODO_TASK_DRAG_MIME)
+          ) {
+            return;
+          }
           e.preventDefault();
           e.stopPropagation();
           setHoverSectionDrop(sec.id);
@@ -609,11 +648,15 @@ export function TodoSectionsPanel({
         onDrop={(e) => {
           e.preventDefault();
           e.stopPropagation();
-          const id = e.dataTransfer.getData("text/plain") || draggedTaskId;
+          const id =
+            e.dataTransfer.getData(TODO_TASK_DRAG_MIME) ||
+            e.dataTransfer.getData("text/plain") ||
+            draggedTaskId ||
+            getActiveDraggedTaskId();
           setDraggedTaskId(null);
           setHoverSectionDrop(null);
           if (id) {
-            moveTask(id, { projectId, sectionId: sec.id });
+            moveTask(id, { projectId, sectionId: sec.id, parentId: null });
           }
         }}
         className={`space-y-1 rounded-lg transition-colors ${
@@ -792,7 +835,13 @@ export function TodoSectionsPanel({
       <section
         aria-label="Unsectioned tasks"
         onDragOver={(e) => {
-          if (!draggedTaskId) return;
+          if (
+            !draggedTaskId &&
+            !getActiveDraggedTaskId() &&
+            !e.dataTransfer.types.includes(TODO_TASK_DRAG_MIME)
+          ) {
+            return;
+          }
           e.preventDefault();
           setHoverSectionDrop("__none__");
         }}
@@ -801,11 +850,15 @@ export function TodoSectionsPanel({
         }}
         onDrop={(e) => {
           e.preventDefault();
-          const id = e.dataTransfer.getData("text/plain") || draggedTaskId;
+          const id =
+            e.dataTransfer.getData(TODO_TASK_DRAG_MIME) ||
+            e.dataTransfer.getData("text/plain") ||
+            draggedTaskId ||
+            getActiveDraggedTaskId();
           setDraggedTaskId(null);
           setHoverSectionDrop(null);
           if (id) {
-            moveTask(id, { projectId, sectionId: null });
+            moveTask(id, { projectId, sectionId: null, parentId: null });
           }
         }}
         className={`space-y-1 rounded-lg transition-colors ${

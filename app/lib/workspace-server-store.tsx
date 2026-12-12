@@ -87,6 +87,17 @@ function createClientId(): string {
 
 async function fetchAndPrepareServerState(): Promise<FetchedServerWorkspaceResult> {
   const response = await fetch("/data/state", { cache: "no-store" });
+  if (response.status === 401) {
+    if (typeof window !== "undefined") {
+      const next = `${window.location.pathname}${window.location.search}`;
+      const loginUrl =
+        next && next !== "/"
+          ? `/login?next=${encodeURIComponent(next)}`
+          : "/login";
+      window.location.replace(loginUrl);
+    }
+    throw new Error("Authentication required");
+  }
   if (!response.ok) {
     let errText = `Server returned HTTP ${response.status}`;
     try {
@@ -217,6 +228,7 @@ export function WorkspaceServerProvider({
       docs: 1,
       finance: 1,
       todos: 1,
+      assets: 1,
       agent: 1,
     });
   const [canSave, setCanSave] = useState(false);
@@ -341,6 +353,13 @@ export function WorkspaceServerProvider({
 
   // Initial load on mount
   useEffect(() => {
+    if (
+      typeof window !== "undefined" &&
+      (window.location.pathname === "/login" ||
+        window.location.pathname.startsWith("/login/"))
+    ) {
+      return;
+    }
     const seq = ++requestSeqRef.current;
     void fetchAndPrepareServerState().then(
       (result) => {
@@ -357,6 +376,12 @@ export function WorkspaceServerProvider({
   // Live sync: SSE (/data/events) + same-browser BroadcastChannel + focus/visibility revalidation
   useEffect(() => {
     if (typeof window === "undefined") return;
+    if (
+      window.location.pathname === "/login" ||
+      window.location.pathname.startsWith("/login/")
+    ) {
+      return;
+    }
 
     let es: EventSource | null = null;
     if (typeof EventSource !== "undefined") {

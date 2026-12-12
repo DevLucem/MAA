@@ -38,7 +38,9 @@ import { playSound } from "./sound-effects";
 import { updateUiPrefs, useUiPrefs } from "./ui-prefs";
 import { useWorkspaceServer } from "./workspace-server-store";
 
-type AccountPatch = Partial<Pick<FinanceAccount, "name" | "icon" | "tags">>;
+type AccountPatch = Partial<
+  Pick<FinanceAccount, "name" | "icon" | "description" | "cover" | "tags">
+>;
 
 export type TransactionDialogRequest =
   | { mode: "new"; accountId?: string; due?: DueOccurrence }
@@ -354,6 +356,14 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         if ("icon" in patch) {
           if (patch.icon) next.icon = patch.icon;
           else delete next.icon;
+        }
+        if ("description" in patch) {
+          if (patch.description) next.description = patch.description;
+          else delete next.description;
+        }
+        if ("cover" in patch) {
+          if (patch.cover) next.cover = patch.cover;
+          else delete next.cover;
         }
         if ("tags" in patch) {
           const clean = normalizeTags(patch.tags);

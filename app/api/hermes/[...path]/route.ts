@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import { requireAuth, unauthorizedResponse } from "@/app/lib/auth-server";
 
 const DEFAULT_HERMES_BASE_URL =
   process.env.HERMES_API_URL || "http://127.0.0.1:8642";
@@ -20,6 +21,7 @@ async function proxyToHermes(
   request: NextRequest,
   context: { params: Promise<{ path: string[] }> }
 ): Promise<Response> {
+  if (!(await requireAuth(request))) return unauthorizedResponse();
   const { path } = await context.params;
   const baseUrl = resolveBaseUrl(request.headers.get("x-hermes-base-url"));
   const joinedPath = Array.isArray(path) ? path.join("/") : "";

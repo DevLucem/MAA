@@ -5,6 +5,7 @@ import { PAGE_COVERS } from "../../lib/docs-utils";
 
 interface PageCoverBannerProps {
   coverBg: string;
+  containerClassName?: string;
   changeBtnRef?: RefObject<HTMLButtonElement | null>;
   onTogglePicker: () => void;
   onRemove: () => void;
@@ -13,6 +14,7 @@ interface PageCoverBannerProps {
 /** Top banner displaying the active page cover with Change and Remove actions. */
 export function PageCoverBanner({
   coverBg,
+  containerClassName = "max-w-4xl px-6 sm:px-12",
   changeBtnRef,
   onTogglePicker,
   onRemove,
@@ -22,7 +24,9 @@ export function PageCoverBanner({
       className="group relative h-40 w-full sm:h-48"
       style={{ background: coverBg }}
     >
-      <div className="mx-auto flex h-full max-w-4xl items-end justify-end px-6 pb-3 sm:px-12">
+      <div
+        className={`mx-auto flex h-full items-end justify-end pb-3 ${containerClassName}`}
+      >
         <div className="flex items-center gap-1.5 opacity-90 transition-opacity sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100">
           <button
             ref={changeBtnRef}

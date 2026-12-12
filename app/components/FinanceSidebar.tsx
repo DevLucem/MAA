@@ -333,18 +333,33 @@ export function FinanceSidebar({ onNavigate }: { onNavigate?: () => void }) {
 
   const handleToggle = (id: string) => {
     const nextCollapsed = !effectiveCollapsedIds.has(id);
+    if (nextCollapsed) {
+      const subtreeIds = collectAccountSubtree(accounts, id);
+      updateUiPrefs((prev) => {
+        const next = new Set(prev.financeCollapsedIds ?? []);
+        for (const accId of subtreeIds) next.add(accId);
+        return { ...prev, financeCollapsedIds: Array.from(next) };
+      });
+      setUserClosedOnPath((prev) => {
+        const ids = new Set(
+          isSameLogicalPathname(prev.path, pathname) ? prev.ids : []
+        );
+        for (const accId of subtreeIds) ids.add(accId);
+        return { path: pathname, ids };
+      });
+      return;
+    }
+
     updateUiPrefs((prev) => {
       const next = new Set(prev.financeCollapsedIds ?? []);
-      if (nextCollapsed) next.add(id);
-      else next.delete(id);
+      next.delete(id);
       return { ...prev, financeCollapsedIds: Array.from(next) };
     });
     setUserClosedOnPath((prev) => {
       const ids = new Set(
         isSameLogicalPathname(prev.path, pathname) ? prev.ids : []
       );
-      if (nextCollapsed) ids.add(id);
-      else ids.delete(id);
+      ids.delete(id);
       return { path: pathname, ids };
     });
   };

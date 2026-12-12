@@ -396,7 +396,11 @@ export function WhiteboardBlock({
     height: number;
   }>({ width: 800, height: wb.height ?? DEFAULT_WHITEBOARD_HEIGHT });
 
-  const [sizeMenuOpen, setSizeMenuOpen] = useState(false);
+  const [sizeMenuPos, setSizeMenuPos] = useState<{
+    top: number;
+    left: number;
+  } | null>(null);
+  const sizeMenuOpen = sizeMenuPos !== null;
   const [isFullPage, setIsFullPage] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [resizePreview, setResizePreview] = useState<{
@@ -490,7 +494,7 @@ export function WhiteboardBlock({
   }, []);
 
   useDismissible(sizeMenuOpen, [sizePopoverRef, sizeBtnRef], () => {
-    setSizeMenuOpen(false);
+    setSizeMenuPos(null);
   });
 
   // Track exact SVG viewport pixel dimensions for infinite viewBox
@@ -1603,7 +1607,7 @@ export function WhiteboardBlock({
     if (event.key === "Escape") {
       if (sizeMenuOpen) {
         event.preventDefault();
-        setSizeMenuOpen(false);
+        setSizeMenuPos(null);
         return;
       }
       if (selectedId) {
@@ -1706,6 +1710,27 @@ export function WhiteboardBlock({
       ? { width: `${activeWidth}px`, maxWidth: "100%" }
       : undefined;
 
+  const openSizeMenu = () => {
+    if (sizeMenuOpen) {
+      setSizeMenuPos(null);
+      return;
+    }
+    const btn = sizeBtnRef.current;
+    if (!btn) return;
+    const rect = btn.getBoundingClientRect();
+    const menuWidth = 256;
+    const pad = 12;
+    const left = Math.max(
+      pad,
+      Math.min(rect.right - menuWidth, window.innerWidth - menuWidth - pad)
+    );
+    const top = Math.max(
+      pad,
+      Math.min(rect.bottom + 6, window.innerHeight - 240 - pad)
+    );
+    setSizeMenuPos({ top, left });
+  };
+
   return (
     <div
       ref={containerRef}
@@ -1716,7 +1741,7 @@ export function WhiteboardBlock({
       onKeyUp={handleContainerKeyUp}
       onBlur={() => setIsSpacePanning(false)}
       style={inlineStyle}
-      className={`group/wb relative flex flex-col overflow-hidden border border-border bg-canvas text-foreground outline-none ${
+      className={`group/wb relative flex flex-col border border-border bg-canvas text-foreground outline-none ${
         isFullscreen
           ? "h-screen w-screen rounded-none border-0"
           : isFullPage
@@ -1725,7 +1750,11 @@ export function WhiteboardBlock({
       }`}
     >
       {/* Top Header Bar: Title + Size & View Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface/80 px-3 py-1.5">
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface/80 px-3 py-1.5 ${
+          isExpanded ? "" : "rounded-t-xl"
+        }`}
+      >
         <div className="flex min-w-0 items-center gap-2">
           <span
             aria-hidden="true"
@@ -1756,7 +1785,7 @@ export function WhiteboardBlock({
                 type="button"
                 aria-label="Customize whiteboard width and height"
                 aria-expanded={sizeMenuOpen}
-                onClick={() => setSizeMenuOpen((prev) => !prev)}
+                onClick={openSizeMenu}
                 className={`inline-flex h-7 items-center gap-1 rounded px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-primary ${
                   sizeMenuOpen
                     ? "bg-secondary font-medium text-foreground"
@@ -1769,10 +1798,11 @@ export function WhiteboardBlock({
                 </span>
               </button>
 
-              {sizeMenuOpen && (
+              {sizeMenuPos && (
                 <div
                   ref={sizePopoverRef}
-                  className="absolute end-0 top-full z-30 mt-1.5 w-64 rounded-lg border border-border bg-canvas p-3 shadow-lg"
+                  style={{ top: sizeMenuPos.top, left: sizeMenuPos.left }}
+                  className="fixed z-[60] w-64 rounded-lg border border-border bg-canvas p-3 shadow-xl"
                 >
                   <p className="mb-2 text-xs font-semibold text-foreground">
                     Canvas size (px)
@@ -1903,7 +1933,7 @@ export function WhiteboardBlock({
               aria-pressed={isFullPage}
               title={isFullPage ? "Exit full page (Esc)" : "Full page view"}
               onClick={() => {
-                setSizeMenuOpen(false);
+                setSizeMenuPos(null);
                 setIsFullPage((prev) => !prev);
               }}
               className={`inline-flex h-7 items-center gap-1 rounded px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-primary ${

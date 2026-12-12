@@ -653,6 +653,11 @@ function summarizeBlockPreview(
     case "whiteboard": {
       return `${htmlToPlainText(block.content).trim() || "Whiteboard"} (Whiteboard)`;
     }
+    case "table": {
+      const rows = block.table?.rows.length ?? 0;
+      const cols = block.table?.columns.length ?? 0;
+      return `Table (${rows}×${cols})`;
+    }
     case "divider":
       return "Divider";
     case "columns": {

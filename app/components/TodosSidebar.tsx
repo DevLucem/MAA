@@ -345,18 +345,33 @@ export function TodosSidebar({ onNavigate }: { onNavigate?: () => void }) {
 
   const handleToggleProjectBranch = (id: string) => {
     const nextCollapsed = !effectiveCollapsedIds.has(id);
+    if (nextCollapsed) {
+      const subtreeIds = collectProjectSubtree(projects, id);
+      updateUiPrefs((prev) => {
+        const next = new Set(prev.todosCollapsedIds ?? []);
+        for (const projId of subtreeIds) next.add(projId);
+        return { ...prev, todosCollapsedIds: Array.from(next) };
+      });
+      setUserClosedOnPath((prev) => {
+        const ids = new Set(
+          isSameLogicalPathname(prev.path, pathname) ? prev.ids : []
+        );
+        for (const projId of subtreeIds) ids.add(projId);
+        return { path: pathname, ids };
+      });
+      return;
+    }
+
     updateUiPrefs((prev) => {
       const next = new Set(prev.todosCollapsedIds ?? []);
-      if (nextCollapsed) next.add(id);
-      else next.delete(id);
+      next.delete(id);
       return { ...prev, todosCollapsedIds: Array.from(next) };
     });
     setUserClosedOnPath((prev) => {
       const ids = new Set(
         isSameLogicalPathname(prev.path, pathname) ? prev.ids : []
       );
-      if (nextCollapsed) ids.add(id);
-      else ids.delete(id);
+      ids.delete(id);
       return { path: pathname, ids };
     });
   };

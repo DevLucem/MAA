@@ -1,4 +1,5 @@
 import { connection } from "next/server";
+import { requireAuth, unauthorizedResponse } from "@/app/lib/auth-server";
 import {
   readServerStoreMeta,
   subscribeToStoreChanges,
@@ -8,6 +9,7 @@ const HEARTBEAT_MS = 25_000;
 
 export async function GET(request: Request) {
   await connection();
+  if (!(await requireAuth(request))) return unauthorizedResponse();
 
   const encoder = new TextEncoder();
   let cleanup: (() => void) | null = null;

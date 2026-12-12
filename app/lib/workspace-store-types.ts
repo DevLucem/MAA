@@ -1,3 +1,10 @@
+import {
+  type AssetItem,
+  type AssetProject,
+  normalizeAssetItem,
+  normalizeAssetProject,
+  repairAssetProjectHierarchy,
+} from "./assets-utils";
 import type { InlineDatabase } from "./database-types";
 import {
   normalizeDatabase,
@@ -10,6 +17,7 @@ import {
   WORKSPACE_EXPORT_FORMAT,
   WORKSPACE_EXPORT_SCHEMA_VERSION,
   type WorkspaceAgentExport,
+  type WorkspaceAssetsExport,
   type WorkspaceFinanceExport,
   type WorkspaceTodosExport,
 } from "./docs-transfer";
@@ -45,7 +53,7 @@ import {
   type TodoTask,
 } from "./todos-utils";
 
-export type WorkspaceDomain = "docs" | "finance" | "todos" | "agent";
+export type WorkspaceDomain = "docs" | "finance" | "todos" | "assets" | "agent";
 export type DomainVersions = Record<WorkspaceDomain, number>;
 
 export interface ServerWorkspaceState {
@@ -58,6 +66,7 @@ export interface ServerWorkspaceState {
   databases: InlineDatabase[];
   finance: WorkspaceFinanceExport;
   todos: WorkspaceTodosExport;
+  assets: WorkspaceAssetsExport;
   agent: WorkspaceAgentExport;
 }
 
@@ -82,6 +91,7 @@ export function normalizeDomainVersions(
     docs: normalizePositiveInt(obj.docs, fallbackVersion),
     finance: normalizePositiveInt(obj.finance, fallbackVersion),
     todos: normalizePositiveInt(obj.todos, fallbackVersion),
+    assets: normalizePositiveInt(obj.assets, fallbackVersion),
     agent: normalizePositiveInt(obj.agent, fallbackVersion),
   };
 }
@@ -93,7 +103,7 @@ export function createEmptyWorkspaceState(
     format: WORKSPACE_EXPORT_FORMAT,
     schemaVersion: WORKSPACE_EXPORT_SCHEMA_VERSION,
     version: 1,
-    domainVersions: { docs: 1, finance: 1, todos: 1, agent: 1 },
+    domainVersions: { docs: 1, finance: 1, todos: 1, assets: 1, agent: 1 },
     updatedAt,
     docs: [],
     databases: [],
@@ -107,6 +117,10 @@ export function createEmptyWorkspaceState(
       sections: [],
       labels: [],
       tasks: [],
+    },
+    assets: {
+      projects: [],
+      assets: [],
     },
     agent: {
       config: { ...DEFAULT_HERMES_CONFIG },
@@ -337,6 +351,40 @@ export function normalizeServerWorkspaceState(
     ...(slotsList.length > 0 ? { slots: slotsList } : {}),
   };
 
+  // Assets
+  const assetsObj =
+    obj.assets && typeof obj.assets === "object" && !Array.isArray(obj.assets)
+      ? (obj.assets as Record<string, unknown>)
+      : {};
+  const assetProjectsList: AssetProject[] = [];
+  const seenAssetProjectIds = new Set<string>();
+  for (const rawProj of Array.isArray(assetsObj.projects)
+    ? assetsObj.projects
+    : []) {
+    const proj = normalizeAssetProject(rawProj);
+    if (!proj || seenAssetProjectIds.has(proj.id)) continue;
+    seenAssetProjectIds.add(proj.id);
+    assetProjectsList.push(proj);
+  }
+  const repairedAssetProjects = repairAssetProjectHierarchy(assetProjectsList);
+  const validAssetProjectIds = new Set(repairedAssetProjects.map((p) => p.id));
+
+  const assetItemsList: AssetItem[] = [];
+  const seenAssetIds = new Set<string>();
+  for (const rawItem of Array.isArray(assetsObj.assets)
+    ? assetsObj.assets
+    : []) {
+    const item = normalizeAssetItem(rawItem);
+    if (!item || seenAssetIds.has(item.id)) continue;
+    if (!validAssetProjectIds.has(item.projectId)) continue;
+    seenAssetIds.add(item.id);
+    assetItemsList.push(item);
+  }
+  const assets: WorkspaceAssetsExport = {
+    projects: repairedAssetProjects,
+    assets: assetItemsList,
+  };
+
   // Agent
   const agentObj =
     obj.agent && typeof obj.agent === "object" && !Array.isArray(obj.agent)
@@ -360,6 +408,7 @@ export function normalizeServerWorkspaceState(
     databases: repairedDocsState.databases,
     finance,
     todos,
+    assets,
     agent,
   };
 }
@@ -377,6 +426,8 @@ export function isWorkspaceStateEmpty(state: ServerWorkspaceState): boolean {
     state.todos.labels.length > 0 ||
     state.todos.tasks.length > 0 ||
     (state.todos.slots?.length ?? 0) > 0;
+  const hasAssets =
+    state.assets.projects.length > 0 || state.assets.assets.length > 0;
   const hasAgentMessages = state.agent.sessions.some(
     (s) => s.messages.length > 0
   );
@@ -399,6 +450,7 @@ export function isWorkspaceStateEmpty(state: ServerWorkspaceState): boolean {
     hasDocs ||
     hasFinance ||
     hasTodos ||
+    hasAssets ||
     hasAgentMessages ||
     hasCustomConfig
   );

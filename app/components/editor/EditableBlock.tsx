@@ -14,6 +14,7 @@ import {
   htmlToPlainText,
   isSafeHref,
   sanitizeInlineHtml,
+  type TableData,
   type TodoEmbedConfig,
   type WhiteboardData,
 } from "../../lib/docs-utils";
@@ -34,6 +35,7 @@ import { InlineDatabaseBlock } from "../InlineDatabaseBlock";
 import { ItemIcon } from "../ItemIcon";
 import { PageItemMenu } from "../PageItemMenu";
 import { InlineTodoEmbedBlock } from "../todos/InlineTodoEmbedBlock";
+import { TableBlock } from "./TableBlock";
 import { WhiteboardBlock } from "./WhiteboardBlock";
 import { parseBlocksFromClipboard } from "./block-clipboard";
 import {
@@ -74,6 +76,7 @@ export interface EditableBlockProps {
     data: WhiteboardData,
     title?: string
   ) => void;
+  onUpdateTable?: (id: string, data: TableData) => void;
   onConvertBlock: (
     id: string,
     type: BlockType,
@@ -145,6 +148,7 @@ function getHandlePositionClasses(
       break;
     case "todo-embed":
     case "whiteboard":
+    case "table":
       inlineOffset = "mt-4";
       desktopOffset = "sm:top-4";
       break;
@@ -187,6 +191,7 @@ export function EditableBlock({
   onUpdateBookmark,
   onUpdateTodoEmbed,
   onUpdateWhiteboard,
+  onUpdateTable,
   onConvertBlock,
   onIndentBlock,
   onToggleTodo,
@@ -677,6 +682,27 @@ export function EditableBlock({
             onUpdate={(nextData, nextTitle) =>
               onUpdateWhiteboard?.(block.id, nextData, nextTitle)
             }
+          />
+        </div>
+      </div>
+    );
+  }
+
+  if (block.type === "table") {
+    return (
+      <div
+        data-block-wrapper-id={block.id}
+        onDragOver={(e) => onDragOverBlock(block.id, e)}
+        onDrop={(e) => onDropOnBlock(block.id, e)}
+        className={`group relative my-4 flex items-start gap-1.5 ${selectedClass} ${
+          isDropTarget ? "border-t-2 border-primary" : ""
+        }`}
+      >
+        {handleButton}
+        <div className="min-w-0 flex-1">
+          <TableBlock
+            data={block.table}
+            onUpdate={(nextData) => onUpdateTable?.(block.id, nextData)}
           />
         </div>
       </div>

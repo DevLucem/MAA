@@ -267,10 +267,16 @@ export function FinanceInsightsPanel({
           <div className="text-end">
             {activePoint ? (
               <div>
-                <p className="text-sm font-semibold tabular-nums text-foreground">
-                  {formatMoney(activePoint.balance, activeCurrency, {
-                    signed: true,
-                  })}
+                <p
+                  className={`text-sm font-semibold tabular-nums ${
+                    activePoint.balance > 0
+                      ? "text-success"
+                      : activePoint.balance < 0
+                        ? "text-danger"
+                        : "text-foreground"
+                  }`}
+                >
+                  {formatMoney(activePoint.balance, activeCurrency)}
                 </p>
                 <p className="text-[11px] text-muted">
                   {activePoint.dateLabel} ·{" "}
@@ -304,9 +310,17 @@ export function FinanceInsightsPanel({
                 </p>
                 <p className="text-[11px] text-muted">
                   Started at{" "}
-                  {formatMoney(firstPoint.balance, activeCurrency, {
-                    signed: true,
-                  })}
+                  <span
+                    className={
+                      firstPoint.balance > 0
+                        ? "text-success"
+                        : firstPoint.balance < 0
+                          ? "text-danger"
+                          : undefined
+                    }
+                  >
+                    {formatMoney(firstPoint.balance, activeCurrency)}
+                  </span>
                 </p>
               </div>
             )}
@@ -385,10 +399,32 @@ export function FinanceInsightsPanel({
 
           <div className="mt-1 flex items-center justify-between text-[11px] tabular-nums text-muted">
             <span>
-              Low: {formatMoney(lowestBalance, activeCurrency, { signed: true })}
+              Low:{" "}
+              <span
+                className={
+                  lowestBalance > 0
+                    ? "text-success"
+                    : lowestBalance < 0
+                      ? "text-danger"
+                      : undefined
+                }
+              >
+                {formatMoney(lowestBalance, activeCurrency)}
+              </span>
             </span>
             <span>
-              Peak: {formatMoney(peakBalance, activeCurrency, { signed: true })}
+              Peak:{" "}
+              <span
+                className={
+                  peakBalance > 0
+                    ? "text-success"
+                    : peakBalance < 0
+                      ? "text-danger"
+                      : undefined
+                }
+              >
+                {formatMoney(peakBalance, activeCurrency)}
+              </span>
             </span>
           </div>
         </div>
@@ -427,8 +463,19 @@ export function FinanceInsightsPanel({
             {formatMoney(netFlow, activeCurrency, { signed: true })}
           </p>
           <p className="mt-0.5 text-xs text-muted">
-            Avg {formatMoney(avgNet, activeCurrency, { signed: true })} per
-            transaction across {activeDaysCount}{" "}
+            Avg{" "}
+            <span
+              className={
+                avgNet > 0
+                  ? "text-success"
+                  : avgNet < 0
+                    ? "text-danger"
+                    : undefined
+              }
+            >
+              {formatMoney(avgNet, activeCurrency)}
+            </span>{" "}
+            per transaction across {activeDaysCount}{" "}
             {activeDaysCount === 1 ? "active day" : "active days"}
           </p>
 
@@ -479,7 +526,7 @@ export function FinanceInsightsPanel({
                       ·{" "}
                     </span>
                     <span className="tabular-nums text-danger">
-                      -{formatMoney(largestExpense.amount, activeCurrency)}
+                      {formatMoney(largestExpense.amount, activeCurrency)}
                     </span>
                   </>
                 ) : (
@@ -498,7 +545,7 @@ export function FinanceInsightsPanel({
                       ·{" "}
                     </span>
                     <span className="tabular-nums text-success">
-                      +{formatMoney(largestIncome.amount, activeCurrency)}
+                      {formatMoney(largestIncome.amount, activeCurrency)}
                     </span>
                   </>
                 ) : (
@@ -512,9 +559,35 @@ export function FinanceInsightsPanel({
                 {topTag ? "Top spend tag" : "Balance range"}
               </dt>
               <dd className="min-w-0 truncate text-end font-medium tabular-nums text-foreground">
-                {topTag
-                  ? `#${topTag.tag} · ${formatMoney(topTag.amount, activeCurrency)}`
-                  : `${formatMoney(lowestBalance, activeCurrency, { signed: true })} to ${formatMoney(peakBalance, activeCurrency, { signed: true })}`}
+                {topTag ? (
+                  `#${topTag.tag} · ${formatMoney(topTag.amount, activeCurrency)}`
+                ) : (
+                  <>
+                    <span
+                      className={
+                        lowestBalance > 0
+                          ? "text-success"
+                          : lowestBalance < 0
+                            ? "text-danger"
+                            : undefined
+                      }
+                    >
+                      {formatMoney(lowestBalance, activeCurrency)}
+                    </span>{" "}
+                    to{" "}
+                    <span
+                      className={
+                        peakBalance > 0
+                          ? "text-success"
+                          : peakBalance < 0
+                            ? "text-danger"
+                            : undefined
+                      }
+                    >
+                      {formatMoney(peakBalance, activeCurrency)}
+                    </span>
+                  </>
+                )}
               </dd>
             </div>
           </dl>

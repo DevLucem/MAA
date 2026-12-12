@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { type DragEvent, useId, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type DragEvent, useId, useMemo, useRef, useState } from "react";
 import { Icon } from "../../assets/icons";
 import { ItemIcon } from "../ItemIcon";
 import { NOTION_COLOR_PILL_CLASS } from "../../lib/database-types";
@@ -26,11 +26,23 @@ import {
 } from "../../lib/todos-utils";
 import { useNowTimeHm } from "../../lib/use-client-date";
 import { useDismissible } from "../../lib/use-dismissible";
+import {
+  isTaskSubtasksExpanded,
+  setTaskSubtasksExpanded,
+  useUiPrefs,
+} from "../../lib/ui-prefs";
 import { stripMarkdownLinks } from "../../lib/inline-links";
 import { markdownToPreviewText } from "../../lib/rich-markdown";
 import { RichLinkText } from "../RichLinkText";
 import { openWorkspaceSearch } from "../WorkspaceSearchDialog";
 import { TodoTaskComposer } from "./TodoTaskComposer";
+
+export const TODO_TASK_DRAG_MIME = "application/x-maa-todo-task";
+let activeDraggedTaskId: string | null = null;
+
+export function getActiveDraggedTaskId(): string | null {
+  return activeDraggedTaskId;
+}
 
 export interface TodoTaskRowProps {
   task: TodoTask;
@@ -57,13 +69,14 @@ export function TodoTaskRow({
   subtasks = [],
   onMoveUp,
   onMoveDown,
-  draggable = false,
+  draggable = true,
   onDragStart,
   onDragOver,
   onDrop,
 }: TodoTaskRowProps) {
   const checkboxId = useId();
   const nowTimeHm = useNowTimeHm();
+  const uiPrefs = useUiPrefs();
   const {
     projects,
     sections,
@@ -71,13 +84,15 @@ export function TodoTaskRow({
     getProject,
     toggleTaskComplete,
     updateTask,
+    nestTaskAsSubtask,
     duplicateTask,
     deleteTask,
     openTaskModal,
   } = useTodos();
 
   const [editing, setEditing] = useState(false);
-  const [expandedSubtasks, setExpandedSubtasks] = useState(false);
+  const expandedSubtasks = isTaskSubtasksExpanded(uiPrefs, task.id);
+  const [dropZone, setDropZone] = useState<"before" | "inside" | null>(null);
   const [dateMenuOpen, setDateMenuOpen] = useState(false);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
 
@@ -152,19 +167,112 @@ export function TodoTaskRow({
 
   const isCard = variant === "card";
 
+  const handleRowDragStart = (event: DragEvent<HTMLElement>) => {
+    activeDraggedTaskId = task.id;
+    event.dataTransfer.setData(TODO_TASK_DRAG_MIME, task.id);
+    event.dataTransfer.setData("text/plain", task.id);
+    event.dataTransfer.effectAllowed = "move";
+    onDragStart?.(event);
+  };
+
+  const handleRowDragOver = (event: DragEvent<HTMLElement>) => {
+    if (activeDraggedTaskId === task.id) return;
+    const hasTaskPayload =
+      Boolean(activeDraggedTaskId) ||
+      event.dataTransfer.types.includes(TODO_TASK_DRAG_MIME) ||
+      event.dataTransfer.types.includes("text/plain");
+    if (!hasTaskPayload) return;
+
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (onDrop) {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const isTopEdge = event.clientY - rect.top < rect.height * 0.25;
+      if (isTopEdge) {
+        setDropZone("before");
+        onDragOver?.(event);
+        return;
+      }
+    }
+    setDropZone("inside");
+  };
+
+  const handleRowDragLeave = (event: DragEvent<HTMLElement>) => {
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setDropZone(null);
+    }
+  };
+
+  const handleRowDrop = (event: DragEvent<HTMLElement>) => {
+    const sourceId =
+      event.dataTransfer.getData(TODO_TASK_DRAG_MIME) ||
+      event.dataTransfer.getData("text/plain") ||
+      activeDraggedTaskId;
+    const zone = dropZone;
+    setDropZone(null);
+    activeDraggedTaskId = null;
+
+    if (zone === "before" && onDrop) {
+      onDrop(event);
+      return;
+    }
+
+    if (sourceId && sourceId !== task.id) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (nestTaskAsSubtask(sourceId, task.id)) {
+        setTaskSubtasksExpanded(task.id, true);
+      }
+    }
+  };
+
+  const handleRowDragEnd = () => {
+    activeDraggedTaskId = null;
+    setDropZone(null);
+  };
+
+  const dropHighlightClass =
+    dropZone === "inside"
+      ? "ring-2 ring-primary bg-primary/5"
+      : dropZone === "before"
+        ? "border-t-2 border-t-primary"
+        : "";
+
   return (
     <div
       draggable={draggable}
-      onDragStart={onDragStart}
-      onDragOver={onDragOver}
-      onDrop={onDrop}
-      className={
+      onDragStart={handleRowDragStart}
+      onDragOver={handleRowDragOver}
+      onDragLeave={handleRowDragLeave}
+      onDrop={handleRowDrop}
+      onDragEnd={handleRowDragEnd}
+      style={
+        draggable
+          ? ({ WebkitUserDrag: "element" } as CSSProperties)
+          : undefined
+      }
+      className={`${
         isCard
           ? "group relative rounded-lg border border-border bg-canvas p-3 transition-colors hover:border-muted/60"
           : "group relative border-b border-border/70 py-2.5 transition-colors last:border-b-0 hover:bg-surface/60"
-      }
+      } ${dropHighlightClass}`}
     >
-      <div className="flex items-start gap-2.5">
+      {dropZone === "inside" && (
+        <span className="pointer-events-none absolute end-2 top-1.5 z-10 rounded bg-primary px-1.5 py-0.5 text-[10px] font-medium text-primary-foreground shadow-2xs">
+          Make subtask
+        </span>
+      )}
+      <div className="flex items-start gap-2">
+        {draggable && (
+          <span
+            aria-hidden="true"
+            title="Drag to move or nest as subtask"
+            className="mt-[3px] hidden size-3.5 shrink-0 cursor-grab items-center justify-center text-muted/60 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 active:cursor-grabbing sm:inline-flex"
+          >
+            <Icon name="grip" className="size-3.5" />
+          </span>
+        )}
         <label
           htmlFor={checkboxId}
           className="relative mt-[2px] inline-flex size-4 shrink-0 cursor-pointer items-center justify-center before:absolute before:-inset-2"
@@ -500,7 +608,9 @@ export function TodoTaskRow({
                   <button
                     type="button"
                     aria-expanded={expandedSubtasks}
-                    onClick={() => setExpandedSubtasks((prev) => !prev)}
+                    onClick={() =>
+                      setTaskSubtasksExpanded(task.id, !expandedSubtasks)
+                    }
                     className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] text-muted transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
                   >
                     <Icon name="subtasks" className="size-3" />
@@ -630,7 +740,22 @@ export function TodoTaskRow({
                     )
                   : null;
                 return (
-                  <li key={sub.id} className="flex items-center gap-2 py-0.5">
+                  <li
+                    key={sub.id}
+                    draggable
+                    onDragStart={(e) => {
+                      e.stopPropagation();
+                      activeDraggedTaskId = sub.id;
+                      e.dataTransfer.setData(TODO_TASK_DRAG_MIME, sub.id);
+                      e.dataTransfer.setData("text/plain", sub.id);
+                      e.dataTransfer.effectAllowed = "move";
+                    }}
+                    onDragEnd={() => {
+                      activeDraggedTaskId = null;
+                      setDropZone(null);
+                    }}
+                    className="flex items-center gap-2 py-0.5"
+                  >
                     <label className="relative inline-flex size-3.5 shrink-0 cursor-pointer items-center justify-center before:absolute before:-inset-2">
                       <input
                         type="checkbox"

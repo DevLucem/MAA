@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireAuth, unauthorizedResponse } from "@/app/lib/auth-server";
 
 const MAX_HTML_BYTES = 65_536;
 const FETCH_TIMEOUT_MS = 4_000;
@@ -124,6 +125,7 @@ function setCachedTitle(url: string, title: string | null) {
 }
 
 export async function GET(request: Request) {
+  if (!(await requireAuth(request))) return unauthorizedResponse();
   const { searchParams } = new URL(request.url);
   const rawUrl = searchParams.get("url")?.trim() ?? "";
 

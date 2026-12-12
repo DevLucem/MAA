@@ -5,13 +5,22 @@ import { usePathname } from "next/navigation";
 import { Fragment, useCallback, useMemo, useState } from "react";
 import { Icon } from "../assets/icons";
 import { useAgent } from "../lib/agent-store";
+import { useAssets } from "../lib/assets-store";
+import {
+  assetDisplayName,
+  getAssetProjectAncestors,
+  projectDisplayName as assetProjectDisplayName,
+} from "../lib/assets-utils";
 import { useDocs } from "../lib/docs-store";
 import { getDocAncestors, getDocStats } from "../lib/docs-utils";
 import {
+  buildAssetProjectHref,
   buildDatabaseHref,
   buildDocHref,
   buildFinanceAccountHref,
   buildTodoProjectSlugHref,
+  extractAssetIdFromPathname,
+  extractAssetProjectIdFromPathname,
   extractDatabaseIdFromPathname,
   extractDocIdFromPathname,
   extractFinanceAccountIdFromPathname,
@@ -22,6 +31,7 @@ import { accountDisplayName, getAccountAncestors } from "../lib/finance-utils";
 import { useTodos } from "../lib/todos-store";
 import { getProjectAncestors, projectDisplayName } from "../lib/todos-utils";
 import { ItemIcon } from "./ItemIcon";
+import { AssetsToolbarActions } from "./toolbar/AssetsToolbarActions";
 import { DocToolbarActions } from "./toolbar/DocToolbarActions";
 import { FinanceToolbarActions } from "./toolbar/FinanceToolbarActions";
 import { TodosToolbarActions } from "./toolbar/TodosToolbarActions";
@@ -70,6 +80,7 @@ export function AppToolbar({
   const pathname = usePathname();
   const { docs, getDatabase } = useDocs();
   const { accounts: financeAccounts } = useFinance();
+  const { projects: assetProjects, getAsset } = useAssets();
   const { projects: todoProjects } = useTodos();
   const { activeSession } = useAgent();
 
@@ -154,6 +165,24 @@ export function AppToolbar({
     todoProjectBreadcrumbs[todoProjectBreadcrumbs.length - 1].id ===
       todoProjectId
       ? todoProjectBreadcrumbs[todoProjectBreadcrumbs.length - 1]
+      : null;
+
+  const isAssetsRoute =
+    pathname === "/assets" || pathname.startsWith("/assets/");
+  const assetProjectId = extractAssetProjectIdFromPathname(pathname);
+  const assetId = extractAssetIdFromPathname(pathname);
+  const assetBreadcrumbs = useMemo(
+    () =>
+      assetProjectId
+        ? getAssetProjectAncestors(assetProjects, assetProjectId)
+        : [],
+    [assetProjectId, assetProjects]
+  );
+  const activeAssetItem = assetId ? getAsset(assetId) : undefined;
+  const activeAssetProject =
+    assetBreadcrumbs.length > 0 &&
+    assetBreadcrumbs[assetBreadcrumbs.length - 1].id === assetProjectId
+      ? assetBreadcrumbs[assetBreadcrumbs.length - 1]
       : null;
 
   const handleCopyLink = useCallback(async () => {
@@ -311,6 +340,81 @@ export function AppToolbar({
                   </Fragment>
                 );
               })}
+            </>
+          )}
+
+          {isAssetsRoute && (
+            <>
+              <span aria-hidden="true" className="text-muted">
+                /
+              </span>
+              {pathname === "/assets" ? (
+                <span
+                  aria-current="page"
+                  className="truncate rounded px-1.5 py-1 font-medium text-foreground"
+                >
+                  Assets
+                </span>
+              ) : (
+                <Link
+                  href="/assets"
+                  className="shrink-0 rounded px-1.5 py-1 text-muted transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+                >
+                  Assets
+                </Link>
+              )}
+              {assetBreadcrumbs.map((proj, idx) => {
+                const isLast =
+                  idx === assetBreadcrumbs.length - 1 && !activeAssetItem;
+                const label = assetProjectDisplayName(proj);
+                return (
+                  <Fragment key={proj.id}>
+                    <span aria-hidden="true" className="text-muted">
+                      /
+                    </span>
+                    {isLast ? (
+                      <span
+                        aria-current="page"
+                        className="inline-flex min-w-0 items-center gap-1.5 truncate rounded px-1.5 py-1 font-medium text-foreground"
+                      >
+                        <ItemIcon
+                          icon={proj.icon}
+                          imageClassName="size-3.5 rounded-sm"
+                          textClassName="leading-none"
+                          compactTextClassName="text-[10px] font-semibold leading-none"
+                        />
+                        <span className="truncate">{label}</span>
+                      </span>
+                    ) : (
+                      <Link
+                        href={buildAssetProjectHref(proj)}
+                        className="inline-flex max-w-36 items-center gap-1.5 truncate rounded px-1.5 py-1 text-muted transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+                      >
+                        <ItemIcon
+                          icon={proj.icon}
+                          imageClassName="size-3.5 rounded-sm"
+                          textClassName="leading-none"
+                          compactTextClassName="text-[10px] font-semibold leading-none"
+                        />
+                        <span className="truncate">{label}</span>
+                      </Link>
+                    )}
+                  </Fragment>
+                );
+              })}
+              {activeAssetItem && (
+                <>
+                  <span aria-hidden="true" className="text-muted">
+                    /
+                  </span>
+                  <span
+                    aria-current="page"
+                    className="truncate rounded px-1.5 py-1 font-medium text-foreground"
+                  >
+                    {assetDisplayName(activeAssetItem)}
+                  </span>
+                </>
+              )}
             </>
           )}
 
@@ -562,6 +666,20 @@ export function AppToolbar({
           onFlashLabel={flashCopied}
         />
       )}
+
+      {!activeDoc &&
+        !activeRouteDb &&
+        !activeFinanceAccount &&
+        !isTodosRoute &&
+        isAssetsRoute &&
+        activeAssetProject &&
+        !activeAssetItem && (
+          <AssetsToolbarActions
+            project={activeAssetProject}
+            copiedLabel={copiedLabel}
+            onCopyLink={handleCopyLink}
+          />
+        )}
 
       <span role="status" aria-live="polite" className="sr-only">
         {announcement}

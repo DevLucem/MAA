@@ -42,6 +42,7 @@ export type SettingsSectionId =
   | "agent"
   | "backups"
   | "personalisation"
+  | "security"
   | "trash";
 export type AgentWidgetMode = "closed" | "floating" | "sidebar";
 

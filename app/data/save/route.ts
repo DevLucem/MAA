@@ -1,3 +1,4 @@
+import { requireAuth, unauthorizedResponse } from "@/app/lib/auth-server";
 import { saveServerStore } from "@/app/lib/server-store";
 import type {
   DomainVersions,
@@ -8,7 +9,7 @@ function parseDomainVersions(raw: unknown): Partial<DomainVersions> | undefined 
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
   const obj = raw as Record<string, unknown>;
   const out: Partial<DomainVersions> = {};
-  for (const key of ["docs", "finance", "todos", "agent"] as const) {
+  for (const key of ["docs", "finance", "todos", "assets", "agent"] as const) {
     const val = obj[key];
     if (typeof val === "number" && Number.isFinite(val)) {
       out[key] = Math.floor(val);
@@ -25,6 +26,7 @@ function parseDirtyDomains(raw: unknown): WorkspaceDomain[] | undefined {
       item === "docs" ||
       item === "finance" ||
       item === "todos" ||
+      item === "assets" ||
       item === "agent"
     ) {
       out.push(item);
@@ -34,6 +36,8 @@ function parseDirtyDomains(raw: unknown): WorkspaceDomain[] | undefined {
 }
 
 export async function POST(request: Request) {
+  if (!(await requireAuth(request))) return unauthorizedResponse();
+
   let body: unknown;
   try {
     body = await request.json();

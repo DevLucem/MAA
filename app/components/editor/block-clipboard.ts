@@ -124,6 +124,23 @@ export function serializeBlocksToHtml(blocks: DocBlock[]): string {
         if (label) out.push(`<p>${escapeHtml(label)}</p>`);
         break;
       }
+      case "table": {
+        const rows = block.table?.rows ?? [];
+        if (rows.length > 0) {
+          const headerRow = block.table?.headerRow !== false;
+          const trs = rows
+            .map((row, rIdx) => {
+              const tag = headerRow && rIdx === 0 ? "th" : "td";
+              const cells = row.cells
+                .map((c) => `<${tag}>${escapeHtml(c)}</${tag}>`)
+                .join("");
+              return `<tr>${cells}</tr>`;
+            })
+            .join("");
+          out.push(`<table>${trs}</table>`);
+        }
+        break;
+      }
       case "paragraph":
       default:
         out.push(`<p>${block.content || "<br>"}</p>`);

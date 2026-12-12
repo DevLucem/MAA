@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import { Suspense, useEffect, useId, useState } from "react";
 import { Icon } from "../assets/icons";
 import { AgentProvider, useAgent } from "../lib/agent-store";
+import { AssetsProvider } from "../lib/assets-store";
 import { DocsProvider } from "../lib/docs-store";
 import { FinanceProvider } from "../lib/finance-store";
 import { SidePeekProvider } from "../lib/side-peek-store";
@@ -19,6 +20,8 @@ import {
   AgentRightSidebar,
 } from "./AgentCompanionWidget";
 import { AppToolbar } from "./AppToolbar";
+import { AssetsSidebar } from "./AssetsSidebar";
+import { AssetDialogHost } from "./assets/AssetDialog";
 import { DebouncedAutoSave } from "./DebouncedAutoSave";
 import { DocTabIconSync } from "./DocTabIconSync";
 import { DocsSidebar } from "./DocsSidebar";
@@ -69,7 +72,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
 
   return (
     <>
-      <div className="flex h-dvh bg-canvas">
+      <div className="group/shell flex h-dvh bg-canvas">
         {mobileOpen && (
           <div
             aria-hidden="true"
@@ -81,7 +84,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
         <aside
           id={sidebarId}
           aria-label="Sidebar"
-          className={`w-64 shrink-0 flex-col overflow-hidden border-e border-border bg-surface ${
+          className={`w-64 shrink-0 flex-col overflow-hidden border-e border-border bg-surface group-has-[[data-login-page]]/shell:!hidden ${
             mobileOpen ? "fixed top-12 bottom-0 start-0 z-40 flex" : "hidden"
           } ${
             desktopOpen
@@ -118,44 +121,64 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
               {!hiddenMenus.includes("todos") && (
                 <TodosSidebar onNavigate={() => setMobileOpen(false)} />
               )}
+              {!hiddenMenus.includes("assets") && (
+                <AssetsSidebar onNavigate={() => setMobileOpen(false)} />
+              )}
             </Suspense>
           </div>
 
           <div className="shrink-0 border-t border-border p-2.5">
             <PwaInstallButton onAction={() => setMobileOpen(false)} />
-            <button
-              type="button"
-              onClick={() => {
-                setMobileOpen(false);
-                openSettings();
-              }}
-              className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-sm font-medium text-muted transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
-            >
-              <Icon name="settings" className="size-4 shrink-0" />
-              <span>Settings</span>
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  openSettings();
+                }}
+                className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-2 text-sm font-medium text-muted transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                <Icon name="settings" className="size-4 shrink-0" />
+                <span>Settings</span>
+              </button>
+              <button
+                type="button"
+                title="Lock / Sign out"
+                aria-label="Lock / Sign out"
+                onClick={async () => {
+                  setMobileOpen(false);
+                  await fetch("/api/auth/logout", { method: "POST" });
+                  window.location.replace("/login");
+                }}
+                className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+              >
+                <Icon name="lock" className="size-4" />
+              </button>
+            </div>
           </div>
         </aside>
 
         <div className="flex min-w-0 flex-1 flex-col bg-canvas">
-          <Suspense
-            fallback={
-              <header className="flex h-12 shrink-0 items-center bg-canvas px-3" />
-            }
-          >
-            <AppToolbar
-              sidebarId={sidebarId}
-              desktopOpen={desktopOpen}
-              mobileOpen={mobileOpen}
-              onToggleDesktop={() =>
-                updateUiPrefs((prev) => ({
-                  ...prev,
-                  desktopSidebarOpen: !(prev.desktopSidebarOpen ?? true),
-                }))
+          <div className="group-has-[[data-login-page]]/shell:hidden">
+            <Suspense
+              fallback={
+                <header className="flex h-12 shrink-0 items-center bg-canvas px-3" />
               }
-              onToggleMobile={() => setMobileOpen((prev) => !prev)}
-            />
-          </Suspense>
+            >
+              <AppToolbar
+                sidebarId={sidebarId}
+                desktopOpen={desktopOpen}
+                mobileOpen={mobileOpen}
+                onToggleDesktop={() =>
+                  updateUiPrefs((prev) => ({
+                    ...prev,
+                    desktopSidebarOpen: !(prev.desktopSidebarOpen ?? true),
+                  }))
+                }
+                onToggleMobile={() => setMobileOpen((prev) => !prev)}
+              />
+            </Suspense>
+          </div>
 
           <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
             <main className="scroll-region min-w-0 flex-1">{children}</main>
@@ -180,6 +203,7 @@ function AppShellInner({ children }: { children: React.ReactNode }) {
       </Suspense>
       <SettingsDialog open={settingsOpen} onClose={closeSettings} />
       <TransactionDialogHost />
+      <AssetDialogHost />
       <DebouncedAutoSave />
       <PwaRegistrar />
       <Suspense fallback={null}>
@@ -202,9 +226,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         <SidePeekProvider>
           <FinanceProvider>
             <TodosProvider>
-              <AgentProvider>
-                <AppShellInner>{children}</AppShellInner>
-              </AgentProvider>
+              <AssetsProvider>
+                <AgentProvider>
+                  <AppShellInner>{children}</AppShellInner>
+                </AgentProvider>
+              </AssetsProvider>
             </TodosProvider>
           </FinanceProvider>
         </SidePeekProvider>

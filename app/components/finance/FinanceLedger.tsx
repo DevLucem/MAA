@@ -21,6 +21,7 @@ import {
   FINANCE_PERIODS,
   type FinancePeriod,
   type FinanceTransaction,
+  formatCompactRecordedAt,
   formatDateTime,
   formatDayHeading,
   formatMoney,
@@ -359,7 +360,6 @@ export function FinanceLedger({
                   </h3>
                   <ul className="space-y-0.5">
                     {group.items.map((tx) => {
-                      const net = transactionNet(tx);
                       const account = getAccount(tx.accountId);
                       const late = wasRecordedLate(tx);
                       const plainName =
@@ -446,7 +446,7 @@ export function FinanceLedger({
                                   <>
                                     <span aria-hidden="true">·</span>
                                     <span title={`Recorded ${formatDateTime(tx.recordedAt)}`}>
-                                      recorded later
+                                      {formatCompactRecordedAt(tx.occurredAt, tx.recordedAt)}
                                     </span>
                                   </>
                                 )}
@@ -465,14 +465,18 @@ export function FinanceLedger({
                             <span className="pointer-events-none relative shrink-0 text-end">
                               <span
                                 className={`block text-sm font-semibold tabular-nums ${
-                                  net > 0 ? "text-success" : net < 0 ? "text-danger" : "text-foreground"
+                                  tx.amount === 0
+                                    ? "text-foreground"
+                                    : tx.kind === "income"
+                                      ? "text-success"
+                                      : "text-danger"
                                 }`}
                               >
-                                {formatMoney(net, tx.currency, { signed: true })}
+                                {formatMoney(tx.amount, tx.currency)}
                               </span>
                               {tx.fee > 0 && (
                                 <span className="block text-[11px] text-muted tabular-nums">
-                                  incl. {formatMoney(tx.fee, tx.currency)} fee
+                                  fee {formatMoney(tx.fee, tx.currency)}
                                 </span>
                               )}
                             </span>

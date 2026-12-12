@@ -1454,8 +1454,12 @@ function TodoProjectDialogInner({
   const iconWrapRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const nameInputId = useId();
+  const descInputId = useId();
 
   const [name, setName] = useState(initialProject?.name ?? "");
+  const [description, setDescription] = useState(
+    initialProject?.description ?? ""
+  );
   const [color, setColor] = useState<NotionColor>(
     initialProject?.color ?? "blue"
   );
@@ -1507,6 +1511,7 @@ function TodoProjectDialogInner({
     if (mode === "edit" && initialProject) {
       updateProject(initialProject.id, {
         name: cleanName,
+        description: description.trim() ? description : undefined,
         color,
         icon,
         parentId: parentId || undefined,
@@ -1519,6 +1524,7 @@ function TodoProjectDialogInner({
 
     const created = createProject({
       name: cleanName,
+      description: description.trim() ? description : undefined,
       color,
       icon,
       parentId: parentId || undefined,
@@ -1617,6 +1623,25 @@ function TodoProjectDialogInner({
                 className="h-9 min-w-0 flex-1 rounded-md border border-border bg-canvas px-3 text-sm text-foreground placeholder:text-muted focus-visible:outline-2 focus-visible:outline-primary"
               />
             </div>
+          </div>
+
+          {/* Description */}
+          <div className="space-y-1.5">
+            <label
+              htmlFor={descInputId}
+              className="block text-xs font-medium text-muted"
+            >
+              Description
+            </label>
+            <RichDescriptionEditor
+              id={descInputId}
+              ariaLabel="Project description"
+              value={description}
+              onChange={setDescription}
+              onBeforeNavigate={closeProjectDialog}
+              placeholder="Add a description…"
+              className="min-h-14 w-full rounded-md border border-border bg-canvas px-3 py-2 text-sm text-foreground focus-within:outline-2 focus-within:outline-primary"
+            />
           </div>
 
           {/* Color */}

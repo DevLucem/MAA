@@ -31,6 +31,7 @@ const ALL_DOMAINS: readonly WorkspaceDomain[] = [
   "docs",
   "finance",
   "todos",
+  "assets",
   "agent",
 ];
 
@@ -203,7 +204,13 @@ function sanitizeDirtyDomains(raw?: WorkspaceDomain[]): WorkspaceDomain[] {
   }
   const set = new Set<WorkspaceDomain>();
   for (const d of raw) {
-    if (d === "docs" || d === "finance" || d === "todos" || d === "agent") {
+    if (
+      d === "docs" ||
+      d === "finance" ||
+      d === "todos" ||
+      d === "assets" ||
+      d === "agent"
+    ) {
       set.add(d);
     }
   }
@@ -307,6 +314,9 @@ function domainContentEquals(
   if (domain === "todos") {
     return JSON.stringify(a.todos) === JSON.stringify(b.todos);
   }
+  if (domain === "assets") {
+    return JSON.stringify(a.assets) === JSON.stringify(b.assets);
+  }
   return JSON.stringify(a.agent) === JSON.stringify(b.agent);
 }
 
@@ -402,6 +412,20 @@ function mergeConcurrentDomain(
       },
     };
   }
+  if (domain === "assets") {
+    return {
+      assets: {
+        projects: mergeByIdAndTimestamp(
+          current.assets.projects,
+          incoming.assets.projects
+        ),
+        assets: mergeByIdAndTimestamp(
+          current.assets.assets,
+          incoming.assets.assets
+        ),
+      },
+    };
+  }
   // Agent domain
   const incomingAgents = incoming.agent.agents ?? [];
   const currentAgents = current.agent.agents ?? [];
@@ -443,6 +467,7 @@ export async function saveServerStore(
       databases: current.databases,
       finance: current.finance,
       todos: current.todos,
+      assets: current.assets,
       agent: current.agent,
     };
 
@@ -456,6 +481,9 @@ export async function saveServerStore(
     }
     if (dirtySet.has("todos") && "todos" in payloadObj) {
       mergedRaw.todos = payloadObj.todos;
+    }
+    if (dirtySet.has("assets") && "assets" in payloadObj) {
+      mergedRaw.assets = payloadObj.assets;
     }
     if (dirtySet.has("agent") && "agent" in payloadObj) {
       mergedRaw.agent = payloadObj.agent;
@@ -731,6 +759,7 @@ export async function restoreServerBackup(
       docs: nextVersion,
       finance: nextVersion,
       todos: nextVersion,
+      assets: nextVersion,
       agent: nextVersion,
     };
 

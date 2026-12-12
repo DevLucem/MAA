@@ -12,6 +12,14 @@ import {
 import { buildFinanceAccountHref } from "../../lib/entity-urls";
 import { useFinance } from "../../lib/finance-store";
 import type { FinanceAccount } from "../../lib/finance-utils";
+import {
+  ADD_DESCRIPTION_EVENT,
+  dispatchEntityHeaderAction,
+  OPEN_COVER_PICKER_EVENT,
+  revealEmptyDescription,
+  setDescriptionHidden,
+  useEntityDescriptionVisible,
+} from "../../lib/ui-prefs";
 import { useToolbarMenu } from "./useToolbarMenu";
 
 const menuItemClass =
@@ -41,6 +49,12 @@ export function FinanceToolbarActions({
   } = useFinance();
 
   const includeSubAccounts = getIncludeSubAccounts(account.id);
+  const hasDescription = Boolean(account.description?.trim());
+  const showDescription = useEntityDescriptionVisible(
+    "account",
+    account.id,
+    hasDescription
+  );
 
   const menuTriggerId = useId();
   const menuPopoverId = useId();
@@ -102,6 +116,60 @@ export function FinanceToolbarActions({
           aria-labelledby={menuTriggerId}
           className="flex flex-col"
         >
+          <button
+            type="button"
+            onClick={() => {
+              closeMenu();
+              dispatchEntityHeaderAction(
+                OPEN_COVER_PICKER_EVENT,
+                "account",
+                account.id
+              );
+            }}
+            className={menuItemClass}
+          >
+            {account.cover ? "Change cover" : "Add cover"}
+          </button>
+          {!hasDescription && !showDescription && (
+            <button
+              type="button"
+              onClick={() => {
+                closeMenu();
+                setDescriptionHidden("account", account.id, false);
+                revealEmptyDescription("account", account.id, true);
+                dispatchEntityHeaderAction(
+                  ADD_DESCRIPTION_EVENT,
+                  "account",
+                  account.id
+                );
+              }}
+              className={menuItemClass}
+            >
+              Add description
+            </button>
+          )}
+          {(hasDescription || showDescription) && (
+            <button
+              type="button"
+              aria-pressed={showDescription}
+              onClick={() => {
+                const nextVisible = !showDescription;
+                setDescriptionHidden("account", account.id, !nextVisible);
+                if (nextVisible && !hasDescription) {
+                  revealEmptyDescription("account", account.id, true);
+                }
+                closeMenu();
+              }}
+              className={`${menuItemClass} justify-between`}
+            >
+              <span>Show description</span>
+              {showDescription && (
+                <span aria-hidden="true" className="text-xs text-primary">
+                  ✓
+                </span>
+              )}
+            </button>
+          )}
           <button
             type="button"
             aria-pressed={includeSubAccounts}

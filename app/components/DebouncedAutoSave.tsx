@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useAgent } from "../lib/agent-store";
+import { useAssets } from "../lib/assets-store";
 import { useDocs } from "../lib/docs-store";
 import {
   WORKSPACE_EXPORT_FORMAT,
@@ -22,6 +23,7 @@ const ALL_DOMAINS: readonly WorkspaceDomain[] = [
   "docs",
   "finance",
   "todos",
+  "assets",
   "agent",
 ];
 
@@ -31,6 +33,7 @@ interface DomainRawPayloads {
   docs: { docs: unknown; databases: unknown };
   finance: unknown;
   todos: unknown;
+  assets: unknown;
   agent: unknown;
 }
 
@@ -81,6 +84,8 @@ export function DebouncedAutoSave() {
     useFinance();
   const { hydratedRevision: todosRev, getExportSnapshot: getTodosSnapshot } =
     useTodos();
+  const { hydratedRevision: assetsRev, getExportSnapshot: getAssetsSnapshot } =
+    useAssets();
   const {
     hydratedRevision: agentRev,
     agents: agentProfiles,
@@ -95,12 +100,14 @@ export function DebouncedAutoSave() {
     docsRev === loadRevision &&
     finRev === loadRevision &&
     todosRev === loadRevision &&
+    assetsRev === loadRevision &&
     agentRev === loadRevision;
 
   const { domainSnapshots, domainPayloads } = useMemo(() => {
     const docsSnap = getDocsSnapshot();
     const financeSnap = getFinanceSnapshot();
     const todosSnap = getTodosSnapshot();
+    const assetsSnap = getAssetsSnapshot();
     const defaultAgent =
       agentProfiles.find((a) => a.isDefault) ?? agentProfiles[0] ?? agentConfig;
     const agentSnap = {
@@ -113,6 +120,7 @@ export function DebouncedAutoSave() {
       docs: { docs: docsSnap.docs, databases: docsSnap.databases },
       finance: financeSnap,
       todos: todosSnap,
+      assets: assetsSnap,
       agent: agentSnap,
     };
 
@@ -120,6 +128,7 @@ export function DebouncedAutoSave() {
       docs: JSON.stringify(payloads.docs),
       finance: JSON.stringify(payloads.finance),
       todos: JSON.stringify(payloads.todos),
+      assets: JSON.stringify(payloads.assets),
       agent: JSON.stringify(payloads.agent),
     };
 
@@ -128,6 +137,7 @@ export function DebouncedAutoSave() {
     agentConfig,
     agentProfiles,
     agentSessions,
+    getAssetsSnapshot,
     getDocsSnapshot,
     getFinanceSnapshot,
     getTodosSnapshot,
@@ -247,6 +257,8 @@ export function DebouncedAutoSave() {
                 bodyObj.finance = current.payloads.finance;
               } else if (domain === "todos") {
                 bodyObj.todos = current.payloads.todos;
+              } else if (domain === "assets") {
+                bodyObj.assets = current.payloads.assets;
               } else if (domain === "agent") {
                 bodyObj.agent = current.payloads.agent;
               }
@@ -264,6 +276,17 @@ export function DebouncedAutoSave() {
               ...(allowKeepalive ? { keepalive: true } : {}),
             });
 
+            if (response.status === 401) {
+              if (typeof window !== "undefined") {
+                const next = `${window.location.pathname}${window.location.search}`;
+                const loginUrl =
+                  next && next !== "/"
+                    ? `/login?next=${encodeURIComponent(next)}`
+                    : "/login";
+                window.location.replace(loginUrl);
+              }
+              throw new Error("Session expired. Redirecting to sign in.");
+            }
             if (!response.ok) {
               let errText = `Save failed (HTTP ${response.status})`;
               try {

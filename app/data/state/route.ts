@@ -1,4 +1,5 @@
 import { connection } from "next/server";
+import { requireAuth, unauthorizedResponse } from "@/app/lib/auth-server";
 import {
   readOrSeedServerStore,
   readServerStoreMeta,
@@ -6,6 +7,7 @@ import {
 
 export async function GET(request: Request) {
   await connection();
+  if (!(await requireAuth(request))) return unauthorizedResponse();
   const url = new URL(request.url);
   const metaOnly = url.searchParams.get("meta") === "1";
 

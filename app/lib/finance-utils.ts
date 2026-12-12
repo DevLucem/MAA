@@ -1,4 +1,4 @@
-import { createId } from "./docs-utils";
+import { createId, resolveCoverBackground } from "./docs-utils";
 import { sanitizeIconValue } from "./icon-utils";
 
 export const FINANCE_STORAGE_KEY = "maa-finance-v1";
@@ -35,6 +35,8 @@ export interface FinanceAccount {
   id: string;
   name: string;
   icon?: string;
+  description?: string;
+  cover?: string;
   parentId?: string;
   tags?: string[];
   createdAt: string;
@@ -169,6 +171,14 @@ export function normalizeAccount(raw: unknown): FinanceAccount | null {
   if (typeof a.id !== "string" || !a.id) return null;
   const fallbackDate = "2026-11-21T09:00:00.000Z";
   const icon = sanitizeIconValue(a.icon);
+  const cover =
+    typeof a.cover === "string" && resolveCoverBackground(a.cover)
+      ? a.cover.trim()
+      : undefined;
+  const description =
+    typeof a.description === "string" && a.description.trim()
+      ? a.description
+      : undefined;
   const tags = normalizeTags(a.tags);
   return {
     id: a.id,
@@ -178,6 +188,8 @@ export function normalizeAccount(raw: unknown): FinanceAccount | null {
       ? { trashedAt: toIsoOr(a.trashedAt, fallbackDate) }
       : {}),
     ...(icon ? { icon } : {}),
+    ...(description ? { description } : {}),
+    ...(cover ? { cover } : {}),
     ...(tags.length > 0 ? { tags } : {}),
     ...(typeof a.parentId === "string" && a.parentId && a.parentId !== a.id
       ? { parentId: a.parentId }
@@ -638,6 +650,27 @@ function isoDefaultDigits(currency: string): number | null {
   return digits;
 }
 
+/**
+ * Rounds a computed/compounded monetary amount (such as asset growth valuation)
+ * to sensible currency precision so floating-point growth multipliers don't produce 10 decimals.
+ */
+export function roundToCurrencyPrecision(value: number, currency: string): number {
+  if (!Number.isFinite(value) || value === 0) return 0;
+  const code = (currency || DEFAULT_CURRENCY).trim().toUpperCase();
+  if (code === "SAT" || code === "SATS") {
+    return Math.round(value);
+  }
+  if (code in CRYPTO_PRECISION && code !== "USDT" && code !== "USDC") {
+    const digits = Math.abs(value) >= 1 ? 4 : 8;
+    return Number(value.toFixed(digits));
+  }
+  const digits = isoDefaultDigits(code) ?? 2;
+  if (digits > 0 && Math.abs(value) < 10 ** -digits) {
+    return Number(value.toFixed(Math.min(6, digits + 4)));
+  }
+  return Number(value.toFixed(digits));
+}
+
 const moneyFormatters = new Map<string, Intl.NumberFormat>();
 
 function getFormatter(key: string, options: Intl.NumberFormatOptions): Intl.NumberFormat {
@@ -650,24 +683,25 @@ function getFormatter(key: string, options: Intl.NumberFormatOptions): Intl.Numb
 }
 
 /**
- * Formats an amount with its currency code. Shows at least the currency's standard decimals
- * and more when the value has them (up to MAX_MONEY_DECIMALS), so BTC 0.00012345 is not
- * rounded to BTC 0.00.
+ * Formats an amount with its currency code without leading +/- signs (colors convey balance).
+ * Shows at least the currency's standard decimals and more when the value has them
+ * (up to MAX_MONEY_DECIMALS), so BTC 0.00012345 is not rounded to BTC 0.00.
  */
 export function formatMoney(
   value: number,
   currency: string,
-  options: { signed?: boolean } = {}
+  _options: { signed?: boolean } = {}
 ): string {
+  void _options;
+  const absValue = Math.abs(value);
   const crypto = CRYPTO_PRECISION[currency];
   const isoDigits = isoDefaultDigits(currency);
   const minDigits = crypto?.min ?? isoDigits ?? 2;
   const maxDigits = Math.min(
     MAX_MONEY_DECIMALS,
-    Math.max(minDigits, decimalPlaces(value))
+    Math.max(minDigits, decimalPlaces(absValue))
   );
-  const signDisplay = options.signed ? "exceptZero" : "auto";
-  const key = `${currency}|${signDisplay}|${minDigits}|${maxDigits}`;
+  const key = `${currency}|never|${minDigits}|${maxDigits}`;
 
   if (isoDigits !== null) {
     // Valid 3-letter code (including non-ISO ones like BTC): let Intl place the code.
@@ -675,21 +709,18 @@ export function formatMoney(
       style: "currency",
       currency,
       currencyDisplay: "code",
-      signDisplay,
+      signDisplay: "never",
       minimumFractionDigits: minDigits,
       maximumFractionDigits: maxDigits,
-    }).format(value);
+    }).format(absValue);
   }
   // Longer tickers (USDT, DOGE…) are not accepted by Intl as currencies.
-  // Sign goes before the code to match Intl output ("-BTC 1.00", "+USDT 5.00").
   const number = getFormatter(`n|${currency}|${minDigits}|${maxDigits}`, {
     style: "decimal",
     minimumFractionDigits: minDigits,
     maximumFractionDigits: maxDigits,
-  }).format(Math.abs(value));
-  const isZero = number.replace(/[^1-9]/g, "") === "";
-  const sign = isZero ? "" : value < 0 ? "-" : options.signed ? "+" : "";
-  return `${sign}${currency} ${number}`;
+  }).format(absValue);
+  return `${currency} ${number}`;
 }
 
 /* ---------- Search ---------- */
@@ -810,8 +841,57 @@ export function formatTime(iso: string): string {
   return timeFormatter.format(new Date(iso));
 }
 
+const shortMonthDayFormatter = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+});
+
+const shortMonthDayYearFormatter = new Intl.DateTimeFormat(undefined, {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
 export function formatDateTime(iso: string): string {
   return dateTimeFormatter.format(new Date(iso));
+}
+
+/**
+ * Formats `recordedAt` compactly relative to `occurredAt`:
+ * - < 1 hour: minutes only (e.g. `25m`)
+ * - same day: hours and minutes (e.g. `2:30 PM`)
+ * - same month & year: day + time (e.g. `15, 2:30 PM`)
+ * - different month, same year: month + day + time (e.g. `Dec 15, 2:30 PM`)
+ * - different year: month + day + year + time
+ */
+export function formatCompactRecordedAt(
+  occurredAtIso: string,
+  recordedAtIso: string
+): string {
+  const occ = new Date(occurredAtIso);
+  const rec = new Date(recordedAtIso);
+  const diffMs = rec.getTime() - occ.getTime();
+  if (diffMs >= 0 && diffMs < 60 * 60 * 1000) {
+    return `${Math.max(1, Math.round(diffMs / 60_000))}m`;
+  }
+  const time = formatTime(recordedAtIso);
+  if (
+    occ.getFullYear() === rec.getFullYear() &&
+    occ.getMonth() === rec.getMonth() &&
+    occ.getDate() === rec.getDate()
+  ) {
+    return time;
+  }
+  if (
+    occ.getFullYear() === rec.getFullYear() &&
+    occ.getMonth() === rec.getMonth()
+  ) {
+    return `${rec.getDate()}, ${time}`;
+  }
+  if (occ.getFullYear() === rec.getFullYear()) {
+    return `${shortMonthDayFormatter.format(rec)}, ${time}`;
+  }
+  return `${shortMonthDayYearFormatter.format(rec)}, ${time}`;
 }
 
 /** Returns the inclusive lower bound for a period, computed against `now`. */

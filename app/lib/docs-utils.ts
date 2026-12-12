@@ -1,8 +1,10 @@
 import type { BlockColor, NotionColor, PropertyValue } from "./database-types";
 import { formatSlugId } from "./entity-urls";
 import { DEFAULT_PAGE_ICONS } from "./icon-utils";
+import type { TableData } from "./table-types";
 import type { WhiteboardData } from "./whiteboard-types";
 
+export type { TableData } from "./table-types";
 export type { WhiteboardData } from "./whiteboard-types";
 
 export type TodoEmbedRange = "all" | "day" | "week" | "month";
@@ -33,7 +35,8 @@ export type BlockType =
   | "columns"
   | "bookmark"
   | "todo-embed"
-  | "whiteboard";
+  | "whiteboard"
+  | "table";
 
 export interface DocBlock {
   id: string;
@@ -51,6 +54,7 @@ export interface DocBlock {
   syncGroupId?: string;
   todoEmbed?: TodoEmbedConfig;
   whiteboard?: WhiteboardData;
+  table?: TableData;
 }
 
 export interface Doc {
@@ -430,6 +434,22 @@ export function getDocStats(doc: Doc): DocStats {
       continue;
     }
 
+    if (block.type === "table") {
+      const tableText = (block.table?.rows ?? [])
+        .flatMap((r) => r.cells)
+        .map((c) => c.trim())
+        .filter(Boolean)
+        .join(" ");
+      if (tableText) {
+        wordCount += countWords(tableText);
+        if (!preview) {
+          preview =
+            tableText.length > 140 ? `${tableText.slice(0, 137)}…` : tableText;
+        }
+      }
+      continue;
+    }
+
     const rawText =
       block.type === "bookmark"
         ? htmlToPlainText(block.content) || block.url || ""
@@ -534,6 +554,7 @@ export function getWorkspaceInsights(
         case "columns":
         case "todo-embed":
         case "whiteboard":
+        case "table":
           databasesAndEmbeds += 1;
           break;
       }
@@ -700,6 +721,22 @@ export function serializeBlocksToMarkdown(blocks: DocBlock[]): string[] {
         );
         break;
       }
+      case "table": {
+        const rows = block.table?.rows ?? [];
+        const colCount = block.table?.columns.length ?? 0;
+        if (rows.length > 0 && colCount > 0) {
+          const escapeCell = (cell: string) =>
+            cell.replace(/\|/g, "\\|").replace(/\n/g, " ");
+          const first = rows[0].cells.map(escapeCell);
+          lines.push(`| ${first.join(" | ")} |`);
+          lines.push(`| ${first.map(() => "---").join(" | ")} |`);
+          for (let r = 1; r < rows.length; r++) {
+            lines.push(`| ${rows[r].cells.map(escapeCell).join(" | ")} |`);
+          }
+          lines.push("");
+        }
+        break;
+      }
       case "columns":
         if (Array.isArray(block.columns)) {
           for (const col of block.columns) {
@@ -741,6 +778,11 @@ export function blockToText(block: DocBlock): string {
   }
   if (block.type === "whiteboard") {
     return htmlToPlainText(block.content).trim() || "Whiteboard";
+  }
+  if (block.type === "table") {
+    return (block.table?.rows ?? [])
+      .map((r) => r.cells.join("\t"))
+      .join("\n");
   }
   if (block.type === "columns" && Array.isArray(block.columns)) {
     return block.columns

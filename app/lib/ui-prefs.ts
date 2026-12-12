@@ -8,7 +8,7 @@ export const UI_PREFS_STORAGE_KEY = "maa-ui-prefs-v1";
 export type UiTodoRange = "day" | "week" | "month";
 export type UiTodoLayout = "list" | "board";
 export type UiAgentWidgetMode = "closed" | "floating" | "sidebar";
-export type SidebarMenuId = "docs" | "finance" | "todos";
+export type SidebarMenuId = "docs" | "finance" | "todos" | "assets";
 export type SoundStyle = "tactile" | "melodic";
 
 export interface UiPrefs {
@@ -22,14 +22,18 @@ export interface UiPrefs {
   financeExcludeSubAccountIds?: string[];
   todosSectionExpanded?: boolean;
   todosCollapsedIds?: string[];
+  assetsSectionExpanded?: boolean;
+  assetsCollapsedIds?: string[];
   todosActiveTab?: UiTodoRange;
   todosLayoutsByTab?: Record<UiTodoRange, UiTodoLayout>;
   todosShowSlots?: boolean;
   todosShowAllSlotOccurrences?: boolean;
+  todosExpandedTaskIds?: string[];
   agentActiveSessionId?: string;
   agentActiveAgentId?: string;
   agentWidgetMode?: UiAgentWidgetMode;
   recentRoutes?: string[];
+  hiddenDescriptionKeys?: string[];
   soundEnabled?: boolean;
   soundVolume?: number;
   soundStyle?: SoundStyle;
@@ -63,7 +67,10 @@ function normalizeUiPrefs(raw: unknown): UiPrefs {
       new Set(
         obj.hiddenSidebarMenus.filter(
           (item): item is SidebarMenuId =>
-            item === "docs" || item === "finance" || item === "todos"
+            item === "docs" ||
+            item === "finance" ||
+            item === "todos" ||
+            item === "assets"
         )
       )
     );
@@ -95,6 +102,12 @@ function normalizeUiPrefs(raw: unknown): UiPrefs {
   const todosCollapsed = sanitizeStringArray(obj.todosCollapsedIds);
   if (todosCollapsed) prefs.todosCollapsedIds = todosCollapsed;
 
+  if (typeof obj.assetsSectionExpanded === "boolean") {
+    prefs.assetsSectionExpanded = obj.assetsSectionExpanded;
+  }
+  const assetsCollapsed = sanitizeStringArray(obj.assetsCollapsedIds);
+  if (assetsCollapsed) prefs.assetsCollapsedIds = assetsCollapsed;
+
   if (
     obj.todosActiveTab === "day" ||
     obj.todosActiveTab === "week" ||
@@ -123,6 +136,10 @@ function normalizeUiPrefs(raw: unknown): UiPrefs {
   if (typeof obj.todosShowAllSlotOccurrences === "boolean") {
     prefs.todosShowAllSlotOccurrences = obj.todosShowAllSlotOccurrences;
   }
+  const todosExpandedTasks = sanitizeStringArray(obj.todosExpandedTaskIds);
+  if (todosExpandedTasks && todosExpandedTasks.length > 0) {
+    prefs.todosExpandedTaskIds = todosExpandedTasks;
+  }
 
   if (typeof obj.agentActiveSessionId === "string" && obj.agentActiveSessionId) {
     prefs.agentActiveSessionId = obj.agentActiveSessionId;
@@ -140,6 +157,11 @@ function normalizeUiPrefs(raw: unknown): UiPrefs {
 
   const recent = sanitizeStringArray(obj.recentRoutes);
   if (recent) prefs.recentRoutes = recent.slice(0, 10);
+
+  const hiddenDesc = sanitizeStringArray(obj.hiddenDescriptionKeys);
+  if (hiddenDesc && hiddenDesc.length > 0) {
+    prefs.hiddenDescriptionKeys = hiddenDesc;
+  }
 
   if (typeof obj.soundEnabled === "boolean") {
     prefs.soundEnabled = obj.soundEnabled;
@@ -252,5 +274,119 @@ export function recordRecentRoute(pathname: string): void {
       ...existing.filter((p) => !isSameLogicalPathname(p, pathname)),
     ].slice(0, 10);
     return { ...prev, recentRoutes: next };
+  });
+}
+
+export type HeaderEntityType = "account" | "project" | "asset-project";
+
+export const OPEN_COVER_PICKER_EVENT = "maa:open-cover-picker";
+export const ADD_DESCRIPTION_EVENT = "maa:add-description";
+
+export interface EntityHeaderActionDetail {
+  entityType: HeaderEntityType;
+  entityId: string;
+}
+
+export function dispatchEntityHeaderAction(
+  eventName: string,
+  entityType: HeaderEntityType,
+  entityId: string
+): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(
+    new CustomEvent<EntityHeaderActionDetail>(eventName, {
+      detail: { entityType, entityId },
+    })
+  );
+}
+
+const revealedEmptyDescKeys = new Set<string>();
+const revealedDescListeners = new Set<() => void>();
+let revealedDescVersion = 0;
+
+function subscribeRevealedDesc(listener: () => void): () => void {
+  revealedDescListeners.add(listener);
+  return () => {
+    revealedDescListeners.delete(listener);
+  };
+}
+
+function getRevealedDescSnapshot(): number {
+  return revealedDescVersion;
+}
+
+function descriptionPrefKey(
+  entityType: HeaderEntityType,
+  entityId: string
+): string {
+  return `${entityType}:${entityId}`;
+}
+
+export function revealEmptyDescription(
+  entityType: HeaderEntityType,
+  entityId: string,
+  revealed: boolean
+): void {
+  const key = descriptionPrefKey(entityType, entityId);
+  const changed = revealed
+    ? !revealedEmptyDescKeys.has(key)
+    : revealedEmptyDescKeys.has(key);
+  if (!changed) return;
+  if (revealed) revealedEmptyDescKeys.add(key);
+  else revealedEmptyDescKeys.delete(key);
+  revealedDescVersion += 1;
+  for (const listener of revealedDescListeners) listener();
+}
+
+export function setDescriptionHidden(
+  entityType: HeaderEntityType,
+  entityId: string,
+  hidden: boolean
+): void {
+  const key = descriptionPrefKey(entityType, entityId);
+  updateUiPrefs((prev) => {
+    const current = prev.hiddenDescriptionKeys ?? [];
+    const next = hidden
+      ? Array.from(new Set([...current, key]))
+      : current.filter((item) => item !== key);
+    return { ...prev, hiddenDescriptionKeys: next };
+  });
+  if (hidden) {
+    revealEmptyDescription(entityType, entityId, false);
+  }
+}
+
+export function useEntityDescriptionVisible(
+  entityType: HeaderEntityType,
+  entityId: string,
+  hasDescription: boolean
+): boolean {
+  const prefs = useUiPrefs();
+  useSyncExternalStore(
+    subscribeRevealedDesc,
+    getRevealedDescSnapshot,
+    () => 0
+  );
+  const key = descriptionPrefKey(entityType, entityId);
+  if (prefs.hiddenDescriptionKeys?.includes(key)) {
+    return false;
+  }
+  return hasDescription || revealedEmptyDescKeys.has(key);
+}
+
+export function isTaskSubtasksExpanded(prefs: UiPrefs, taskId: string): boolean {
+  return Boolean(prefs.todosExpandedTaskIds?.includes(taskId));
+}
+
+export function setTaskSubtasksExpanded(
+  taskId: string,
+  expanded: boolean
+): void {
+  updateUiPrefs((prev) => {
+    const current = prev.todosExpandedTaskIds ?? [];
+    const next = expanded
+      ? Array.from(new Set([...current, taskId]))
+      : current.filter((id) => id !== taskId);
+    return { ...prev, todosExpandedTaskIds: next };
   });
 }

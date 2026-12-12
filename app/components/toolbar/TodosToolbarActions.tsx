@@ -15,6 +15,14 @@ import {
   buildTodoProjectUrl,
   type TodoProject,
 } from "../../lib/todos-utils";
+import {
+  ADD_DESCRIPTION_EVENT,
+  dispatchEntityHeaderAction,
+  OPEN_COVER_PICKER_EVENT,
+  revealEmptyDescription,
+  setDescriptionHidden,
+  useEntityDescriptionVisible,
+} from "../../lib/ui-prefs";
 import { useToolbarMenu } from "./useToolbarMenu";
 
 const menuItemClass =
@@ -55,6 +63,12 @@ export function TodosToolbarActions({
 
   const openTaskCount = project ? (countByProject.get(project.id) ?? 0) : 0;
   const currentLayout = project?.viewLayout ?? "list";
+  const hasDescription = Boolean(project?.description?.trim());
+  const showDescription = useEntityDescriptionVisible(
+    "project",
+    project?.id ?? "",
+    hasDescription
+  );
 
   return (
     <div className="flex shrink-0 items-center gap-1">
@@ -121,6 +135,68 @@ export function TodosToolbarActions({
               aria-labelledby={menuTriggerId}
               className="flex flex-col"
             >
+              <button
+                type="button"
+                onClick={() => {
+                  closeMenu();
+                  dispatchEntityHeaderAction(
+                    OPEN_COVER_PICKER_EVENT,
+                    "project",
+                    project.id
+                  );
+                }}
+                className={menuItemClass}
+              >
+                <Icon name="image" className="size-3.5 text-muted" />
+                <span>{project.cover ? "Change cover" : "Add cover"}</span>
+              </button>
+
+              {!hasDescription && !showDescription && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeMenu();
+                    setDescriptionHidden("project", project.id, false);
+                    revealEmptyDescription("project", project.id, true);
+                    dispatchEntityHeaderAction(
+                      ADD_DESCRIPTION_EVENT,
+                      "project",
+                      project.id
+                    );
+                  }}
+                  className={menuItemClass}
+                >
+                  <Icon name="document" className="size-3.5 text-muted" />
+                  <span>Add description</span>
+                </button>
+              )}
+
+              {(hasDescription || showDescription) && (
+                <button
+                  type="button"
+                  aria-pressed={showDescription}
+                  onClick={() => {
+                    const nextVisible = !showDescription;
+                    setDescriptionHidden("project", project.id, !nextVisible);
+                    if (nextVisible && !hasDescription) {
+                      revealEmptyDescription("project", project.id, true);
+                    }
+                    closeMenu();
+                  }}
+                  className={`${menuItemClass} justify-between`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Icon name="document" className="size-3.5 text-muted" />
+                    <span>Show description</span>
+                  </span>
+                  {showDescription && (
+                    <span aria-hidden="true" className="text-xs text-primary">
+                      ✓
+                    </span>
+                  )}
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
